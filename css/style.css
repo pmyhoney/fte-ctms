@@ -174,6 +174,7 @@ body.save-blocked #tabcontent input:not(.view-ok){pointer-events:none;background
 .kol-pill.standing{background:#E5F1F1;color:var(--accent);}
 .kol-detail{border-top:1px solid var(--border);padding:12px 14px;font-size:13px;line-height:1.65;word-break:keep-all;}
 .kol-detail-row{margin-bottom:10px;}
+.kol-detail-row > div:last-child{white-space:pre-line;overflow-wrap:anywhere;} /* 여러 줄로 입력한 경력·논문 줄바꿈 유지 */
 .kol-detail-row:last-child{margin-bottom:0;}
 .kol-eval{position:relative;font-size:14px;cursor:pointer;line-height:1;}
 .kol-eval-tip{display:none;position:absolute;bottom:calc(100% + 6px);left:50%;transform:translateX(-50%);z-index:20;
