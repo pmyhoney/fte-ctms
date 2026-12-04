@@ -887,6 +887,7 @@ function renderTabBar(){
     { id: "training", label: "교육", icon: "book" },
     { id: "kol", label: "KOL", icon: "users" }, // 승인 회원 누구나 조회 (kol.js)
     { id: "iit", label: "IIT 관리", icon: "clipboard" }, // 승인 회원 누구나 조회, 뷰어 외 편집 (iit.js)
+    { id: "closed", label: "종료과제", icon: "box" }, // 전년도까지 종료된 과제의 CTMS — 누구나 조회, 관리자·팀장 수정
     { id: "members", label: "팀원 관리", icon: "users", adminOnly: true },
     { id: "types", label: "과제 유형", icon: "list", adminOnly: true },
     { id: "products", label: "품목 관리", icon: "box", adminOnly: true },
@@ -959,6 +960,7 @@ function renderTabContent(){
   else if(state.tab === "products") el.innerHTML = renderProductsTab();
   else if(state.tab === "status") el.innerHTML = renderStatusTab();
   else if(state.tab === "ctms") el.innerHTML = renderCtmsTab();
+  else if(state.tab === "closed") el.innerHTML = renderClosedTab();
   else if(state.tab === "wfh") el.innerHTML = renderWfhTab(); // worklog.js
   else if(state.tab === "weekly") el.innerHTML = renderWeeklyTab(); // worklog.js
   else if(state.tab === "training") el.innerHTML = renderTrainingTab(); // worklog.js
@@ -1230,6 +1232,9 @@ function updateAssignmentStatus(id, status){
   if(!a) return;
   const prevStatus = a.status || "준비중";
   a.status = status;
+  // 종료한 날을 남긴다 — 다음 해 1월 1일부터 '종료과제' 탭으로 옮겨지는 기준
+  if(status === "종료" && prevStatus !== "종료") a.closedAt = ctmsToday();
+  else if(status !== "종료") delete a.closedAt;
   if(status !== prevStatus) logActivity('상태 변경: "'+a.taskName+'" '+prevStatus+' → '+status);
   scheduleSave();
   renderTabContent();
@@ -2558,11 +2563,17 @@ function ctmsAutoAuth(){
 function ctmsAuthOwnerId(){ return state.ctmsAuth && state.ctmsAuth.mode === "owner" ? state.ctmsAuth.ownerId : null; }
 function ctmsCanEdit(gid){
   if(isAdmin()) return true;
+  if(ctmsArchiveTab()) return false; // 종료과제는 관리자·팀장만 수정
   const o = ctmsAuthOwnerId();
   return !!o && state.assignments.some(a => ctmsGid(a) === gid && a.memberId === o);
 }
 function ctmsScopeGroups(){
   let groups = ctmsGroups();
+  if(ctmsArchiveTab()){ // 종료과제 탭: 이관된 과제 전부 (담당자 구분 없이 조회)
+    const y = state.ctmsUi.closedYear;
+    return groups.filter(g => ctmsIsArchived(g) && (!y || y === "전체" || String(ctmsClosedYear(g)) === y));
+  }
+  groups = groups.filter(g => !ctmsIsArchived(g)); // 종료과제 탭으로 옮겨진 과제는 CTMS 탭에서 뺀다
   const o = ctmsAuthOwnerId();
   if(o){
     const openOnly = state.ctmsUi.scope !== "all";
@@ -2586,7 +2597,7 @@ document.addEventListener("click", e => {
   if((b.contains("role-viewer") && !b.contains("ctms-edit")) || b.contains("save-blocked")) e.preventDefault();
 }, true);
 function ctmsSyncEditMode(){
-  if(state.tab === "ctms" && !state.ctmsAuth) state.ctmsAuth = ctmsAutoAuth();
+  if((state.tab === "ctms" || state.tab === "closed") && !state.ctmsAuth) state.ctmsAuth = ctmsAutoAuth();
   document.body.classList.toggle("ctms-edit", state.tab === "ctms" && !isAdmin() && !!ctmsAuthOwnerId());
 }
 function ctmsAuthBarHtml(){
@@ -2664,6 +2675,38 @@ function ctmsAllGroups(){
   return out;
 }
 function ctmsIsOpen(g){ return g.status !== "종료" && g.status !== "중단"; }
+/* 종료과제: 종료된 해가 올해보다 앞선 과제(= 매년 1월 1일에 지난해까지 '종료'된 과제)는 CTMS 탭에서 빠지고
+   '종료과제' 탭에 보인다. 기록(state.ctms 등)은 그대로 두고 보여주는 곳만 바꾸므로, 상태를 다시 바꾸면 CTMS 탭으로 돌아간다.
+   종료된 해 = 상태를 '종료'로 바꾼 날(closedAt). 그 기록이 없던 예전 과제는 종료월(endPeriod)로 판단한다. */
+function ctmsClosedYear(g){
+  if(g.status !== "종료") return null;
+  let y = null;
+  g.members.forEach(m => {
+    const d = m.status === "종료" ? (m.closedAt || m.endPeriod) : null;
+    if(d && (y === null || +d.slice(0, 4) > y)) y = +d.slice(0, 4);
+  });
+  return y;
+}
+function ctmsIsArchived(g){ const y = ctmsClosedYear(g); return y !== null && y < +ctmsToday().slice(0, 4); }
+function ctmsArchiveTab(){ return state.tab === "closed"; }
+function renderClosedTab(){
+  const ui = state.ctmsUi;
+  const all = ctmsGroups().filter(ctmsIsArchived);
+  const years = [...new Set(all.map(ctmsClosedYear))].sort((a, b) => b - a);
+  const bar = '<div class="ctms-authbar" style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:9px 12px;background:#EEF2F6;border-radius:9px;margin-bottom:12px;font-size:12.5px;color:#475569;">' +
+    '<span><b>종료과제</b> ' + all.length + '건 · ' + (isAdmin() ? '입력 가능' : '보기 전용 (관리자·팀장만 수정)') + '</span>' +
+    '<select class="input view-ok" onchange="ctmsSetFilter(\'closedYear\',this.value)" style="width:auto;font-size:12px;padding:5px 8px;">' +
+      '<option value="전체">종료 연도 전체</option>' +
+      years.map(y => '<option value="' + y + '"' + (String(y) === ui.closedYear ? " selected" : "") + '>' + y + '년 종료</option>').join("") +
+    '</select></div>' +
+    '<div style="font-size:11.5px;color:#64748B;margin:-4px 2px 12px;line-height:1.5;">매년 1월 1일에 지난해까지 상태가 \'종료\'로 바뀐 과제의 CTMS 정보(진행·이슈·비용·계약)가 CTMS 탭에서 이곳으로 옮겨져요. 상태를 다시 바꾸면 CTMS 탭으로 돌아가요.</div>';
+  if(all.length === 0) return bar + '<div class="card"><div class="empty">아직 옮겨진 종료과제가 없어요.</div></div>';
+  const sub = ui.sub;
+  if(sub === "issues") return bar + ctmsSubTabBar() + renderCtmsIssues();
+  if(sub === "cost") return bar + ctmsSubTabBar() + renderCtmsCost();
+  if(sub === "contract") return bar + ctmsSubTabBar() + renderCtmsContracts(); // contracts.js
+  return bar + ctmsSubTabBar() + renderCtmsTrackerTab();
+}
 // 마일스톤 목록은 과제별로 다를 수 있다. rec.stages가 없으면 기본 9단계를 그대로 쓰고,
 // 처음 추가/삭제/이름 수정할 때 기본 단계를 복사해서 그 과제만의 목록으로 바꾼다.
 function ctmsStagesOf(rec){ return Array.isArray(rec.stages) ? rec.stages : CTMS_STAGES; }
@@ -3204,7 +3247,7 @@ function renderCtmsTrackerTab(){
   }
   const ui = state.ctmsUi;
   let groups = ctmsScopeGroups();
-  if(ui.scope !== "all") groups = groups.filter(ctmsIsOpen);
+  if(ui.scope !== "all" && !ctmsArchiveTab()) groups = groups.filter(ctmsIsOpen);
   if(!ctmsAuthOwnerId() && ui.member !== "전체") groups = groups.filter(g => g.members.some(m => m.memberId === ui.member));
 
   const tracked = groups.filter(g => g.rec);
@@ -3237,10 +3280,11 @@ function renderCtmsTrackerTab(){
     '</div>' +
     '<div style="display:flex;gap:6px;">' +
       ctmsMemberSelectHtml() +
+      (ctmsArchiveTab() ? '' :
       '<select class="input view-ok" onchange="ctmsSetFilter(\'scope\',this.value)" style="flex:1 1 0;min-width:0;font-size:12px;padding:7px 6px;">' +
         '<option value="open"'+(ui.scope === "open" ? " selected" : "")+'>진행 과제 (종료·중단 제외)</option>' +
         '<option value="all"'+(ui.scope === "all" ? " selected" : "")+'>전체 과제</option>' +
-      '</select>' +
+      '</select>') +
       '<select class="input view-ok" onchange="ctmsSetFilter(\'view\',this.value)" style="flex:1 1 0;min-width:0;font-size:12px;padding:7px 6px;">' +
         '<option value="all"'+(ui.view === "all" ? " selected" : "")+'>보기: 전체</option>' +
         '<option value="tracking"'+(ui.view === "tracking" ? " selected" : "")+'>추적 중</option>' +
@@ -3278,7 +3322,7 @@ function ctmsTimeLabel(ts){ const d = new Date(ts); return String(d.getMonth() +
 function ctmsFilteredGroups(){
   const ui = state.ctmsUi;
   let groups = ctmsScopeGroups();
-  if(ui.scope !== "all") groups = groups.filter(ctmsIsOpen);
+  if(ui.scope !== "all" && !ctmsArchiveTab()) groups = groups.filter(ctmsIsOpen);
   if(!ctmsAuthOwnerId() && ui.member !== "전체") groups = groups.filter(g => g.members.some(m => m.memberId === ui.member));
   return groups;
 }
@@ -3300,10 +3344,11 @@ function ctmsFilterRow(extraSelectHtml){
   const ui = state.ctmsUi;
   return '<div style="display:flex;gap:6px;">' +
     ctmsMemberSelectHtml() +
+    (ctmsArchiveTab() ? '' :
     '<select class="input view-ok" onchange="ctmsSetFilter(\'scope\',this.value)" style="flex:1 1 0;min-width:0;font-size:12px;padding:7px 6px;">' +
       '<option value="open"' + (ui.scope === "open" ? " selected" : "") + '>진행 과제 (종료·중단 제외)</option>' +
       '<option value="all"' + (ui.scope === "all" ? " selected" : "") + '>전체 과제</option>' +
-    '</select>' + (extraSelectHtml || "") +
+    '</select>') + (extraSelectHtml || "") +
   '</div>';
 }
 // 현재 시점(이번 달)에 실제로 배정돼 있는 담당자. 지금 배정된 사람이 없으면(예: 시작 전/종료 후) 전체 이력을 보여준다.
