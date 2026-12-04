@@ -2343,9 +2343,13 @@ function renderStatusTab(){
   fteAssignments().forEach(a => {
     if(isActive(a, basis)) groupHasActiveMember[a.groupId || a.id] = true;
   });
+  // 종료과제 탭으로 옮겨진 과제(전년도까지 종료)는 여기서 보여주지 않는다
+  const archived = {};
+  ctmsAllGroups().forEach(g => { if(ctmsIsArchived(g)) archived[g.gid] = true; });
   fteAssignments().forEach(a => {
     const st = a.status || "준비중";
     const gid = a.groupId || a.id;
+    if(archived[gid]) return;
     if(st !== "종료" && st !== "중단" && !isActive(a, basis) && groupHasActiveMember[gid]) return;
     (groups[st] || groups["준비중"]).push(a);
   });
