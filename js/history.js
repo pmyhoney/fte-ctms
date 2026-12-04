@@ -271,6 +271,7 @@ function histStateDiff(oldV, newV){
   listDiff("members", "팀원", (x) => x.name);
   listDiff("products", "품목", (x) => x.name);
   listDiff("taskTypes", "과제 유형", (x) => x.name);
+  listDiff("closedManual", "종료과제(직접 추가)", (x) => x.name);
   listDiff("assignments", "과제 배정", (x, v) => [x.taskName, memberName(v, x.memberId)].filter(Boolean).join(" · "));
   const taskOf = (gid) => { const a = (newV.assignments || []).concat(oldV.assignments || []).find(x => (x.groupId || x.id) === gid); return a ? a.taskName : gid; };
   [["ctms", "CTMS 진행"], ["ctmsCost", "CTMS 비용"], ["ctmsIssues", "CTMS 이슈"], ["ctmsContracts", "CTMS 계약"]].forEach(([key, label]) => {

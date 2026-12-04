@@ -1,7 +1,8 @@
 /* ---------------- 종료과제 탭: 대시보드 · 종료과제 list ----------------
-   종료과제 탭(app.js renderClosedTab)의 첫 화면. 보여줄 과제는 ctmsScopeGroups()가 정한다
-   (종료과제 탭에서는 이관된 과제 + 위쪽 '종료 연도' 선택). 추이분석은 연도 선택과 무관하게 전체 연도를 그린다.
-   과제 구분은 과제 유형 이름으로 정한다: IIT / 시판 후 비중재연구(OS: RMP·MKT) / SIT(BE·PK/PD 등 회사 주도 임상) / 기타 */
+   종료과제 = ① CTMS 탭에서 옮겨진 과제(전년도까지 '종료', app.js ctmsIsArchived) + ② 이 탭에서 직접 추가한 과제(state.closedManual).
+   위쪽 '종료 연도' 선택으로 대시보드·list를 거르고, 추이분석은 전체 연도를 그린다.
+   과제 구분·PC/SC는 과제 유형 이름·라인으로 정하되, 상세보기에서 고친 값(state.ctms[gid].closed)이 있으면 그것을 쓴다.
+   상세보기에서 고친 내용은 FTE 계산에 쓰이는 배정 기간 등은 건드리지 않는다 (과제명·종료일·과제 번호·CRO만 원래 기록에 반영). */
 
 const CL_KINDS = [ // [구분, 화면 이름, 색]
   ["IIT", "IIT", "#3E6FB0"],
@@ -10,9 +11,10 @@ const CL_KINDS = [ // [구분, 화면 이름, 색]
   ["ETC", "기타", "#94A3B8"],
 ];
 const CL_LINES = [["PC", "PC", "#C87137"], ["SC", "SC", "#7C5CBF"], ["ETC", "기타", "#94A3B8"]];
+const CL_DETAIL_KINDS = ["IIT", "OS_RMP", "OS_MKT", "SIT", "기타"];
 
 function clTypeOf(g){ return taskTypeById()[g.primary.taskTypeId] || null; }
-// 세부 구분: IIT · OS_RMP · OS_MKT · OS · SIT · 기타
+// 과제 유형 이름으로 정한 세부 구분: IIT · OS_RMP · OS_MKT · OS · SIT · 기타
 function clKindDetail(g){
   const t = clTypeOf(g), n = (t ? t.name : "").toUpperCase();
   if(/IIT/.test(n)) return "IIT";
@@ -20,18 +22,13 @@ function clKindDetail(g){
   if(/\bBE\b|\bPK\b|\bPD\b|SIT|P1|허가/.test(n)) return "SIT";
   return "기타";
 }
-function clKind(g){ const d = clKindDetail(g); return d.startsWith("OS") ? "OS" : d === "기타" ? "ETC" : d; }
+const clKindGroup = (d) => d.startsWith("OS") ? "OS" : d === "기타" ? "ETC" : d;
 function clLine(g){ const t = clTypeOf(g); return t && (t.line === "PC" || t.line === "SC") ? t.line : "ETC"; }
 // 종료일: 상태를 '종료'로 바꾼 날, 없으면 종료월
 function clClosedDate(g){
   let d = "";
   g.members.forEach(m => { const v = m.status === "종료" ? (m.closedAt || m.endPeriod || "") : ""; if(v > d) d = v; });
   return d;
-}
-function clPeriod(g){
-  const s = g.members.map(m => m.startPeriod).filter(Boolean).sort()[0] || "";
-  const e = g.members.map(m => m.endPeriod).filter(Boolean).sort().pop() || "";
-  return s || e ? (s || "?") + " ~ " + (e || "?") : "—";
 }
 function clCost(g){ return ctmsSum(state.ctmsCost[g.gid] || [], "actual"); } // 비용 탭 집행 합계(천원)
 function clPublication(g){
@@ -42,13 +39,39 @@ function clPublication(g){
   return m ? m.actual : "";
 }
 const clPct = (n, total) => total ? Math.round((n / total) * 1000) / 10 : 0;
+const clHas = (o, k) => o && Object.prototype.hasOwnProperty.call(o, k);
+
+// 화면에 쓰는 한 줄 단위 (옮겨진 과제·직접 추가한 과제 공통)
+function clGroupItem(g){
+  const r = state.ctms[g.gid] || {}, o = r.closed || {};
+  return {
+    src: "g", key: g.gid, name: g.primary.taskName || "",
+    kindDetail: o.kind || clKindDetail(g), line: o.line || clLine(g),
+    closedDate: clClosedDate(g), protocolNo: r.protocolNo || "", cro: state.ctms[g.gid] ? ctmsCroText(r) : "",
+    start: o.start || g.members.map(m => m.startPeriod).filter(Boolean).sort()[0] || "",
+    end: o.end || g.members.map(m => m.endPeriod).filter(Boolean).sort().pop() || "",
+    cost: clHas(o, "cost") ? o.cost : clCost(g), autoCost: clCost(g),
+    pub: clHas(o, "pub") ? o.pub : clPublication(g), pubNote: o.pubNote || "", note: o.note || "",
+  };
+}
+function clManualItem(m){
+  return Object.assign({ src: "m", key: m.id }, m, { kindDetail: m.kind || "기타", line: m.line || "ETC", cost: m.cost === "" || m.cost == null ? 0 : m.cost, autoCost: 0 });
+}
+function clAllItems(){
+  return ctmsGroups().filter(ctmsIsArchived).map(clGroupItem)
+    .concat((state.closedManual || []).map(clManualItem))
+    .map(i => Object.assign(i, { kind: clKindGroup(i.kindDetail), year: i.closedDate ? +i.closedDate.slice(0, 4) : null }));
+}
+function clItems(){ // 위쪽 '종료 연도' 선택 반영
+  const y = state.ctmsUi.closedYear;
+  return clAllItems().filter(i => !y || y === "전체" || String(i.year) === y);
+}
 
 function clSubBar(){
-  const cur = state.ctmsUi.closedSub || "dash";
+  const cur = state.ctmsUi.closedSub === "list" ? "list" : "dash";
   const btn = (id, label) => '<button class="view-ok" onclick="clSetSub(\'' + id + '\')" style="flex:1 1 0;min-width:96px;padding:9px 8px;border-radius:8px;border:1px solid ' +
     (cur === id ? "var(--accent)" : "var(--border)") + ';background:' + (cur === id ? "var(--accent)" : "#fff") + ';color:' + (cur === id ? "#fff" : "#475569") + ';font-size:13px;font-weight:700;">' + label + '</button>';
-  return '<div style="display:flex;gap:6px;margin-bottom:14px;flex-wrap:wrap;">' +
-    btn("dash", "대시보드") + btn("list", "종료과제 list") + btn("tracker", "진행 트래커") + btn("issues", "진행·이슈") + btn("cost", "비용") + btn("contract", "계약관리") + '</div>';
+  return '<div style="display:flex;gap:6px;margin-bottom:14px;">' + btn("dash", "대시보드") + btn("list", "종료과제 list") + '</div>';
 }
 function clSetSub(id){ state.ctmsUi.closedSub = id; renderTabContent(); }
 function clToggleTrend(){ state.ctmsUi.closedTrend = !state.ctmsUi.closedTrend; renderTabContent(); }
@@ -83,13 +106,13 @@ function clDonut(title, parts){
 
 /* ---- 추이분석: 연도별 총수(꺾은선·점) + 그 아래 구분별 막대 ---- */
 function clTrendHtml(){
-  const groups = ctmsGroups().filter(ctmsIsArchived);
-  const years = [...new Set(groups.map(ctmsClosedYear))].sort((a, b) => a - b);
+  const items = clAllItems().filter(i => i.year);
+  const years = [...new Set(items.map(i => i.year))].sort((a, b) => a - b);
   if(years.length === 0) return '<div class="empty">표시할 종료 과제가 없어요.</div>';
   const data = years.map(y => {
-    const gs = groups.filter(g => ctmsClosedYear(g) === y);
-    const by = {}; CL_KINDS.forEach(([k]) => by[k] = gs.filter(g => clKind(g) === k).length);
-    return { y, total: gs.length, by };
+    const is = items.filter(i => i.year === y);
+    const by = {}; CL_KINDS.forEach(([k]) => by[k] = is.filter(i => i.kind === k).length);
+    return { y, total: is.length, by };
   });
   const W = 640, H = 300, L = 36, Rm = 16, T = 30, B = 40;
   const max = Math.max(1, ...data.map(d => d.total));
@@ -127,15 +150,15 @@ function clTrendHtml(){
 }
 
 function renderClosedDashboard(){
-  const ui = state.ctmsUi, groups = ctmsScopeGroups();
+  const ui = state.ctmsUi, items = clItems();
   const yr = ui.closedYear && ui.closedYear !== "전체" ? ui.closedYear + "년" : "전체 연도";
   const head = '<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:14px;">' +
     '<div style="font-weight:800;font-size:15px;">' + (ui.closedTrend ? '연도별 종료 과제 추이' : '종료과제 대시보드 <span style="font-size:12.5px;font-weight:600;color:#64748B;">· ' + yr + ' 종료</span>') + '</div>' +
     '<button class="btn-export view-ok" onclick="clToggleTrend()">' + icon(ui.closedTrend ? 'dashboard' : 'trend', 14) + (ui.closedTrend ? ' 대시보드로' : ' 추이분석') + '</button></div>';
   if(ui.closedTrend) return '<div class="card">' + head + clTrendHtml() + '</div>';
-  const total = groups.length;
-  const kinds = CL_KINDS.map(([k, label, color]) => ({ label, color, n: groups.filter(g => clKind(g) === k).length }));
-  const lines = CL_LINES.map(([k, label, color]) => ({ label, color, n: groups.filter(g => clLine(g) === k).length }));
+  const total = items.length;
+  const kinds = CL_KINDS.map(([k, label, color]) => ({ label, color, n: items.filter(i => i.kind === k).length }));
+  const lines = CL_LINES.map(([k, label, color]) => ({ label, color, n: items.filter(i => i.line === k).length }));
   const tile = (label, n, color, soft) => '<div class="subtotal-item" style="background:' + soft + ';"><div class="subtotal-label" style="color:' + color + ';">' + esc(label) + '</div>' +
     '<div class="subtotal-value">' + n + '<span class="subtotal-unit">건' + (label === "총 종료 과제" ? '' : ' · ' + clPct(n, total) + '%') + '</span></div></div>';
   return '<div class="stack"><div class="card">' + head +
@@ -148,31 +171,120 @@ function renderClosedDashboard(){
   '</div>';
 }
 
+const CL_KIND_COLOR = { IIT: "#3E6FB0", OS_RMP: "#1F8A70", OS_MKT: "#1F8A70", OS: "#1F8A70", SIT: "#D08A1E", "기타": "#64748B" };
+const CL_LINE_META = { PC: ["PC", "var(--pc)", "var(--pc-soft)"], SC: ["SC", "var(--sc)", "var(--sc-soft)"], ETC: ["기타", "var(--etc)", "var(--etc-soft)"] };
+const clPeriodText = (i) => i.start || i.end ? (i.start || "?") + " ~ " + (i.end || "?") : "—";
+
 function renderClosedList(){
-  const groups = ctmsScopeGroups().slice().sort((a, b) => clClosedDate(b).localeCompare(clClosedDate(a)) || a.primary.taskName.localeCompare(b.primary.taskName, "ko"));
-  if(groups.length === 0) return '<div class="card"><div class="empty">선택한 연도에 종료된 과제가 없어요.</div></div>';
-  const kindColor = { IIT: "#3E6FB0", OS_RMP: "#1F8A70", OS_MKT: "#1F8A70", OS: "#1F8A70", SIT: "#D08A1E", "기타": "#64748B" };
-  const lineMeta = { PC: ["PC", "var(--pc)", "var(--pc-soft)"], SC: ["SC", "var(--sc)", "var(--sc-soft)"], ETC: ["기타", "var(--etc)", "var(--etc-soft)"] };
-  const rows = groups.map(g => {
-    const r = state.ctms[g.gid] || {}, kd = clKindDetail(g), ln = lineMeta[clLine(g)], cost = clCost(g), pub = clPublication(g);
+  const items = clItems().sort((a, b) => (b.closedDate || "").localeCompare(a.closedDate || "") || a.name.localeCompare(b.name, "ko"));
+  const head = '<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:10px;">' +
+    '<div style="font-weight:800;font-size:15px;">종료과제 누적 list <span style="font-size:12.5px;font-weight:600;color:#64748B;">' + items.length + '건 · 최근 종료 순</span></div>' +
+    (isAdmin() ? '<button class="add-btn view-ok" onclick="clDetailOpen(null)">' + icon('plus', 13) + ' 종료과제 추가</button>' : '') + '</div>' +
+    '<div style="font-size:11.5px;color:#94A3B8;margin-bottom:8px;">총비용 = 천원 (따로 입력하지 않으면 비용 탭 집행 합계) · Publication = 게재월 (따로 입력하지 않으면 마일스톤 실적)</div>';
+  if(items.length === 0) return '<div class="card">' + head + '<div class="empty">선택한 연도에 종료된 과제가 없어요.</div></div>';
+  const rows = items.map(i => {
+    const ln = CL_LINE_META[i.line] || CL_LINE_META.ETC;
     return '<tr>' +
-      '<td style="white-space:nowrap;">' + esc(clClosedDate(g) || "—") + '</td>' +
-      '<td><span style="font-size:11.5px;font-weight:800;color:' + kindColor[kd] + ';white-space:nowrap;">' + esc(kd) + '</span></td>' +
+      '<td style="white-space:nowrap;">' + esc(i.closedDate || "—") + '</td>' +
+      '<td><span style="font-size:11.5px;font-weight:800;color:' + (CL_KIND_COLOR[i.kindDetail] || "#64748B") + ';white-space:nowrap;">' + esc(i.kindDetail) + '</span></td>' +
       '<td><span style="font-size:11px;font-weight:700;padding:1px 8px;border-radius:999px;color:' + ln[1] + ';background:' + ln[2] + ';">' + ln[0] + '</span></td>' +
-      '<td style="text-align:left;font-weight:700;min-width:160px;">' + esc(g.primary.taskName) + '</td>' +
-      '<td style="white-space:nowrap;">' + esc(r.protocolNo || "—") + '</td>' +
-      '<td style="text-align:left;">' + esc(state.ctms[g.gid] ? (ctmsCroText(r) || "—") : "—") + '</td>' +
-      '<td style="white-space:nowrap;">' + esc(clPeriod(g)) + '</td>' +
-      '<td style="text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums;">' + (cost ? fmtK(cost) : "—") + '</td>' +
-      '<td style="white-space:nowrap;">' + (pub ? '<b style="color:#16A34A;">Y</b> <span style="font-size:11px;color:#94A3B8;">' + esc(pub) + '</span>' : '<span style="color:#94A3B8;">N</span>') + '</td>' +
-      '<td style="white-space:nowrap;">' + p360Btn(g.gid, true) + '</td>' + // links.js
+      '<td style="text-align:left;font-weight:700;min-width:160px;">' + esc(i.name) + (i.src === "m" ? ' <span style="font-size:10.5px;font-weight:600;color:#94A3B8;">직접 추가</span>' : '') + '</td>' +
+      '<td style="white-space:nowrap;">' + esc(i.protocolNo || "—") + '</td>' +
+      '<td style="text-align:left;">' + esc(i.cro || "—") + '</td>' +
+      '<td style="white-space:nowrap;">' + esc(clPeriodText(i)) + '</td>' +
+      '<td style="text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums;">' + (Number(i.cost) ? fmtK(Number(i.cost)) : "—") + '</td>' +
+      '<td style="white-space:nowrap;">' + (i.pub ? '<b style="color:#16A34A;">Y</b> <span style="font-size:11px;color:#94A3B8;">' + esc(i.pub) + '</span>' : '<span style="color:#94A3B8;">N</span>') + '</td>' +
+      '<td style="white-space:nowrap;"><button class="p360-btn view-ok" onclick="clDetailOpen(\'' + i.src + ':' + esc(i.key) + '\')">상세보기</button></td>' +
     '</tr>';
   }).join("");
-  return '<div class="card">' +
-    '<div style="display:flex;align-items:baseline;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:10px;">' +
-      '<div style="font-weight:800;font-size:15px;">종료과제 누적 list <span style="font-size:12.5px;font-weight:600;color:#64748B;">' + groups.length + '건 · 최근 종료 순</span></div>' +
-      '<div style="font-size:11.5px;color:#94A3B8;">총비용 = 비용 탭 집행 합계(천원) · Publication = 마일스톤 실적</div></div>' +
+  return '<div class="card">' + head +
     '<div style="overflow-x:auto;"><table style="min-width:900px;"><thead><tr>' +
-      ['종료일', '과제 구분', 'PC/SC', '과제명', '과제 번호', 'CRO', '진행 기간', '총비용(천원)', 'Publication', '360°'].map(h => '<th>' + h + '</th>').join("") +
+      ['종료일', '과제 구분', 'PC/SC', '과제명', '과제 번호', 'CRO', '진행 기간', '총비용(천원)', 'Publication', '상세보기'].map(h => '<th>' + h + '</th>').join("") +
     '</tr></thead><tbody>' + rows + '</tbody></table></div></div>';
+}
+
+/* ---- 상세보기 · 직접 추가 (관리자·팀장만 저장, 나머지는 보기만) ---- */
+function clFindItem(ref){
+  if(!ref) return null;
+  const [src, key] = [ref.slice(0, 1), ref.slice(2)];
+  if(src === "g"){ const g = ctmsAllGroups().find(x => x.gid === key); return g ? clGroupItem(g) : null; }
+  const m = (state.closedManual || []).find(x => x.id === key);
+  return m ? clManualItem(m) : null;
+}
+function clDetailOpen(ref){
+  const i = ref ? clFindItem(ref) : { src: "m", key: null, name: "", kindDetail: "IIT", line: "PC", closedDate: "", protocolNo: "", cro: "", start: "", end: "", cost: "", autoCost: 0, pub: "", pubNote: "", note: "" };
+  if(!i) return;
+  const edit = isAdmin(), dis = edit ? '' : ' disabled';
+  const fld = (label, html, flex) => '<div class="field" style="flex:' + (flex || "1 1 200px") + ';min-width:0;"><div class="field-label">' + label + '</div>' + html + '</div>';
+  const inp = (id, type, val, ph) => '<input id="' + id + '" class="input" type="' + type + '" value="' + esc(val == null ? "" : String(val)) + '"' + (ph ? ' placeholder="' + esc(ph) + '"' : '') + dis + '/>';
+  const sel = (id, opts, cur) => '<select id="' + id + '" class="input"' + dis + '>' + opts.map(([v, l]) => '<option value="' + v + '"' + (v === cur ? " selected" : "") + '>' + l + '</option>').join("") + '</select>';
+  const kinds = CL_DETAIL_KINDS.concat(CL_DETAIL_KINDS.includes(i.kindDetail) ? [] : [i.kindDetail]).map(k => [k, k]);
+  const dateFull = /^\d{4}-\d{2}-\d{2}$/.test(i.closedDate) ? i.closedDate : "";
+  const isGroup = i.src === "g";
+  const costRaw = isGroup ? (clHas((state.ctms[i.key] || {}).closed, "cost") ? i.cost : "") : (i.cost || "");
+  showModal(
+    '<div style="font-weight:800;font-size:14px;margin-bottom:12px;">' + (ref ? '종료과제 상세보기' : '종료과제 추가') + (edit ? '' : ' <span style="font-size:11.5px;font-weight:600;color:#94A3B8;">보기 전용 (관리자·팀장만 수정)</span>') + '</div>' +
+    '<div class="modal-scroll"><div style="display:flex;gap:10px;flex-wrap:wrap;">' +
+      fld("과제명 *", inp("cl-name", "text", i.name), "1 1 100%") +
+      fld("과제 구분", sel("cl-kind", kinds, i.kindDetail)) +
+      fld("PC/SC", sel("cl-line", [["PC", "PC"], ["SC", "SC"], ["ETC", "기타"]], i.line)) +
+      fld("종료일 *", inp("cl-closed", "date", dateFull) + (i.closedDate && !dateFull ? '<div style="font-size:11px;color:#94A3B8;margin-top:3px;">현재 ' + esc(i.closedDate) + ' (종료월) — 비워 두면 그대로</div>' : '')) +
+      fld("과제 번호", inp("cl-proto", "text", i.protocolNo, "예: GC-IIT-001")) +
+      fld("CRO", inp("cl-cro", "text", i.cro === "해당 없음" ? "" : i.cro, "여러 곳이면 쉼표로 구분"), "1 1 100%") +
+      fld("시작월", inp("cl-start", "month", i.start)) +
+      fld("종료월", inp("cl-end", "month", i.end)) +
+      fld("총비용 (천원)", inp("cl-cost", "number", costRaw, isGroup ? "비우면 비용 탭 집행 합계 " + fmtK(i.autoCost) : "")) +
+      fld("Publication 게재월", inp("cl-pub", "month", i.pub, "") + '<div style="font-size:11px;color:#94A3B8;margin-top:3px;">비워 두면 N</div>') +
+      fld("논문 정보", inp("cl-pubnote", "text", i.pubNote, "예: 저자, 저널명, 연도"), "1 1 100%") +
+      fld("메모", '<textarea id="cl-note" class="input" rows="2" style="resize:vertical;"' + dis + '>' + esc(i.note || "") + '</textarea>', "1 1 100%") +
+    '</div></div>' +
+    '<div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap;">' +
+      (isGroup ? p360Btn(i.key) : '') + // links.js — CTMS·배정 등 전체 기록
+      (edit && !isGroup && ref ? '<button class="add-btn" style="justify-content:center;background:#fff;color:#B91C1C;border:1px solid #F3B8B8;" onclick="clManualDelete(\'' + esc(i.key) + '\')">' + icon('trash', 13) + ' 삭제</button>' : '') +
+      '<button class="add-btn" style="flex:1;justify-content:center;background:#fff;color:#475569;border:1px solid var(--border);" onclick="closeModal()">' + (edit ? '취소' : '닫기') + '</button>' +
+      (edit ? '<button class="add-btn" style="flex:1;justify-content:center;" onclick="clDetailSave(' + (ref ? '\'' + esc(ref) + '\'' : 'null') + ')">저장</button>' : '') +
+    '</div>', "wide"
+  );
+}
+function clDetailSave(ref){
+  if(!isAdmin()) return;
+  const v = (id) => (document.getElementById(id).value || "").trim();
+  const name = v("cl-name"), closed = v("cl-closed"), start = v("cl-start"), end = v("cl-end");
+  if(!name){ showToast("과제명을 입력해 주세요", { error: true }); return; }
+  if(start && end && start > end){ showToast("시작월이 종료월보다 늦어요", { error: true }); return; }
+  const cros = v("cl-cro").split(",").map(s => s.trim()).filter(Boolean);
+  const costIn = v("cl-cost");
+  const info = { kind: v("cl-kind"), line: v("cl-line"), start, end, pub: v("cl-pub"), pubNote: v("cl-pubnote"), note: v("cl-note") };
+  if(costIn !== "") info.cost = Number(costIn) || 0;
+  const item = ref ? clFindItem(ref) : null;
+  if(item && item.src === "g"){
+    const gid = item.key, members = state.assignments.filter(a => ctmsGid(a) === gid);
+    if(name !== item.name) members.forEach(a => { a.taskName = name; });
+    if(closed) members.filter(a => a.status === "종료").forEach(a => { a.closedAt = closed; });
+    const rec = state.ctms[gid] || (state.ctms[gid] = ctmsNewRec(gid));
+    rec.protocolNo = v("cl-proto");
+    if(cros.length){ rec.cros = cros; rec.croNone = false; } else if(!rec.croNone) rec.cros = [""];
+    rec.closed = info;
+    logActivity('종료과제 수정: "' + name + '"');
+  }else{
+    if(!closed && !(item && item.closedDate)){ showToast("종료일을 입력해 주세요", { error: true }); return; }
+    const list = state.closedManual || (state.closedManual = []);
+    const data = Object.assign(info, { name, protocolNo: v("cl-proto"), cro: cros.join(", "), cost: info.cost == null ? "" : info.cost, closedDate: closed || item.closedDate });
+    if(item){ Object.assign(list.find(x => x.id === item.key), data); logActivity('종료과제 수정: "' + name + '"'); }
+    else{ list.push(Object.assign({ id: "cm-" + Date.now() + "-" + Math.floor(Math.random() * 10000) }, data)); logActivity('종료과제 직접 추가: "' + name + '"'); }
+  }
+  scheduleSave();
+  closeModal();
+  renderTabContent();
+  showToast("저장했어요");
+}
+function clManualDelete(id){
+  if(!isAdmin()) return;
+  const list = state.closedManual || [], idx = list.findIndex(x => x.id === id);
+  if(idx < 0) return;
+  const [removed] = list.splice(idx, 1);
+  logActivity('종료과제 삭제: "' + removed.name + '"');
+  state.lastAction = { restore: () => list.splice(Math.min(idx, list.length), 0, removed), undoMsg: '종료과제 삭제 취소: "' + removed.name + '"' };
+  closeModal(); showUndoToast("종료과제를 삭제했어요");
+  scheduleSave(); renderTabContent();
 }

@@ -154,6 +154,7 @@ let state = {
   ctmsIssues: {}, // gid -> 진행상황/이슈 기록
   ctmsCost: {},   // gid -> 비용(계획/집행) 기록
   ctmsContracts: {}, // gid -> 계약·지급 계획·입금 기록 (contracts.js)
+  closedManual: [], // 종료과제 탭에서 직접 추가한 과제 (closed.js)
   ctmsUi: { sub: "tracker", view: "all", member: "전체", scope: "all", open: {}, issueView: "all", issueOpen: {}, costView: "all", costOpen: {}, costYear: new Date().getFullYear(), ctView: "all", ctOpen: {} },
   activityLog: [],
   lastAction: null,
@@ -350,7 +351,7 @@ async function saveNow(){
 
     const result = await window.storage.set(STORAGE_KEY, JSON.stringify({
       taskTypes: state.taskTypes, members: state.members, products: state.products, assignments: state.assignments,
-      ctms: state.ctms, ctmsIssues: state.ctmsIssues, ctmsCost: state.ctmsCost, ctmsContracts: state.ctmsContracts, ctmsExcluded: state.ctmsExcluded,
+      ctms: state.ctms, ctmsIssues: state.ctmsIssues, ctmsCost: state.ctmsCost, ctmsContracts: state.ctmsContracts, closedManual: state.closedManual, ctmsExcluded: state.ctmsExcluded,
       activityLog: state.activityLog,
       savedAt: new Date().toISOString()
     }), true); // shared: visible to everyone who opens this artifact
@@ -452,8 +453,8 @@ async function loadAppData(){
       if(parsed.ctms && typeof parsed.ctms === "object" && !Array.isArray(parsed.ctms)) state.ctms = parsed.ctms;
       if(parsed.ctmsIssues && typeof parsed.ctmsIssues === "object" && !Array.isArray(parsed.ctmsIssues)) state.ctmsIssues = parsed.ctmsIssues;
       if(parsed.ctmsCost && typeof parsed.ctmsCost === "object" && !Array.isArray(parsed.ctmsCost)) state.ctmsCost = parsed.ctmsCost;
-    if(parsed.ctmsContracts && typeof parsed.ctmsContracts === "object" && !Array.isArray(parsed.ctmsContracts)) state.ctmsContracts = parsed.ctmsContracts;
       if(parsed.ctmsContracts && typeof parsed.ctmsContracts === "object" && !Array.isArray(parsed.ctmsContracts)) state.ctmsContracts = parsed.ctmsContracts;
+      if(Array.isArray(parsed.closedManual)) state.closedManual = parsed.closedManual;
       if(parsed.ctmsExcluded && typeof parsed.ctmsExcluded === "object" && !Array.isArray(parsed.ctmsExcluded)) state.ctmsExcluded = parsed.ctmsExcluded;
     }
     gotCloudData = !!(sharedRes && sharedRes.value); // only the real shared read counts as "confirmed"
@@ -493,7 +494,7 @@ function confirmFreshStart(){
 async function downloadBackup(){
   const payload = {
     taskTypes: state.taskTypes, members: state.members, products: state.products, assignments: state.assignments,
-    ctms: state.ctms, ctmsIssues: state.ctmsIssues, ctmsCost: state.ctmsCost, ctmsContracts: state.ctmsContracts, ctmsExcluded: state.ctmsExcluded,
+    ctms: state.ctms, ctmsIssues: state.ctmsIssues, ctmsCost: state.ctmsCost, ctmsContracts: state.ctmsContracts, closedManual: state.closedManual, ctmsExcluded: state.ctmsExcluded,
     exportedAt: new Date().toISOString()
   };
   const saved = await saveFileToViewer("FTE_백업_" + currentPeriod() + ".json", JSON.stringify(payload, null, 2), "application/json");
@@ -575,6 +576,8 @@ function confirmImportBackup(){
     if(parsed.ctms && typeof parsed.ctms === "object" && !Array.isArray(parsed.ctms)) state.ctms = parsed.ctms;
     if(parsed.ctmsIssues && typeof parsed.ctmsIssues === "object" && !Array.isArray(parsed.ctmsIssues)) state.ctmsIssues = parsed.ctmsIssues;
     if(parsed.ctmsCost && typeof parsed.ctmsCost === "object" && !Array.isArray(parsed.ctmsCost)) state.ctmsCost = parsed.ctmsCost;
+    if(parsed.ctmsContracts && typeof parsed.ctmsContracts === "object" && !Array.isArray(parsed.ctmsContracts)) state.ctmsContracts = parsed.ctmsContracts;
+    if(Array.isArray(parsed.closedManual)) state.closedManual = parsed.closedManual;
     if(parsed.ctmsExcluded && typeof parsed.ctmsExcluded === "object" && !Array.isArray(parsed.ctmsExcluded)) state.ctmsExcluded = parsed.ctmsExcluded;
     normalizeAssignments();
     logActivity('백업 파일에서 데이터를 불러와 덮어썼어요');
@@ -2696,23 +2699,16 @@ function ctmsIsArchived(g){ const y = ctmsClosedYear(g); return y !== null && y 
 function ctmsArchiveTab(){ return state.tab === "closed"; }
 function renderClosedTab(){
   const ui = state.ctmsUi;
-  const all = ctmsGroups().filter(ctmsIsArchived);
-  const years = [...new Set(all.map(ctmsClosedYear))].sort((a, b) => b - a);
+  const all = clAllItems(); // closed.js — 옮겨진 과제 + 직접 추가한 과제
+  const years = [...new Set(all.map(i => i.year).filter(Boolean))].sort((a, b) => b - a);
   const bar = '<div class="ctms-authbar" style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:9px 12px;background:#EEF2F6;border-radius:9px;margin-bottom:12px;font-size:12.5px;color:#475569;">' +
     '<span><b>종료과제</b> ' + all.length + '건 · ' + (isAdmin() ? '입력 가능' : '보기 전용 (관리자·팀장만 수정)') + '</span>' +
     '<select class="input view-ok" onchange="ctmsSetFilter(\'closedYear\',this.value)" style="width:auto;font-size:12px;padding:5px 8px;">' +
       '<option value="전체">종료 연도 전체</option>' +
       years.map(y => '<option value="' + y + '"' + (String(y) === ui.closedYear ? " selected" : "") + '>' + y + '년 종료</option>').join("") +
     '</select></div>' +
-    '<div style="font-size:11.5px;color:#64748B;margin:-4px 2px 12px;line-height:1.5;">매년 1월 1일에 지난해까지 상태가 \'종료\'로 바뀐 과제의 CTMS 정보(진행·이슈·비용·계약)가 CTMS 탭에서 이곳으로 옮겨져요. 상태를 다시 바꾸면 CTMS 탭으로 돌아가요.</div>';
-  if(all.length === 0) return bar + '<div class="card"><div class="empty">아직 옮겨진 종료과제가 없어요.</div></div>';
-  const sub = ui.closedSub || "dash"; // 첫 화면은 대시보드 (closed.js)
-  if(sub === "dash") return bar + clSubBar() + renderClosedDashboard();
-  if(sub === "list") return bar + clSubBar() + renderClosedList();
-  if(sub === "issues") return bar + clSubBar() + renderCtmsIssues();
-  if(sub === "cost") return bar + clSubBar() + renderCtmsCost();
-  if(sub === "contract") return bar + clSubBar() + renderCtmsContracts(); // contracts.js
-  return bar + clSubBar() + renderCtmsTrackerTab();
+    '<div style="font-size:11.5px;color:#64748B;margin:-4px 2px 12px;line-height:1.5;">매년 1월 1일에 지난해까지 상태가 \'종료\'로 바뀐 과제가 CTMS 탭에서 이곳으로 옮겨져요. 과제별 정보는 \'종료과제 list\'의 상세보기에서 보고 고칠 수 있어요.</div>';
+  return bar + clSubBar() + (ui.closedSub === "list" ? renderClosedList() : renderClosedDashboard()); // closed.js
 }
 // 마일스톤 목록은 과제별로 다를 수 있다. rec.stages가 없으면 기본 9단계를 그대로 쓰고,
 // 처음 추가/삭제/이름 수정할 때 기본 단계를 복사해서 그 과제만의 목록으로 바꾼다.
