@@ -124,6 +124,7 @@ function icon(name, size){
     refresh: '<path d="M21 12a9 9 0 0 1-9 9c-2.52 0-4.93-1-6.74-2.74L3 16"/><path d="M3 12a9 9 0 0 1 9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><polyline points="3 22 3 16 9 16"/><polyline points="21 2 21 8 15 8"/>',
     save: '<path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2Z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/>',
     book: '<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>',
+    trend: '<path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/>',
   };
   return '<svg '+common+'>'+(paths[name]||'')+'</svg>';
 }
@@ -2701,11 +2702,13 @@ function renderClosedTab(){
     '</select></div>' +
     '<div style="font-size:11.5px;color:#64748B;margin:-4px 2px 12px;line-height:1.5;">매년 1월 1일에 지난해까지 상태가 \'종료\'로 바뀐 과제의 CTMS 정보(진행·이슈·비용·계약)가 CTMS 탭에서 이곳으로 옮겨져요. 상태를 다시 바꾸면 CTMS 탭으로 돌아가요.</div>';
   if(all.length === 0) return bar + '<div class="card"><div class="empty">아직 옮겨진 종료과제가 없어요.</div></div>';
-  const sub = ui.sub;
-  if(sub === "issues") return bar + ctmsSubTabBar() + renderCtmsIssues();
-  if(sub === "cost") return bar + ctmsSubTabBar() + renderCtmsCost();
-  if(sub === "contract") return bar + ctmsSubTabBar() + renderCtmsContracts(); // contracts.js
-  return bar + ctmsSubTabBar() + renderCtmsTrackerTab();
+  const sub = ui.closedSub || "dash"; // 첫 화면은 대시보드 (closed.js)
+  if(sub === "dash") return bar + clSubBar() + renderClosedDashboard();
+  if(sub === "list") return bar + clSubBar() + renderClosedList();
+  if(sub === "issues") return bar + clSubBar() + renderCtmsIssues();
+  if(sub === "cost") return bar + clSubBar() + renderCtmsCost();
+  if(sub === "contract") return bar + clSubBar() + renderCtmsContracts(); // contracts.js
+  return bar + clSubBar() + renderCtmsTrackerTab();
 }
 // 마일스톤 목록은 과제별로 다를 수 있다. rec.stages가 없으면 기본 9단계를 그대로 쓰고,
 // 처음 추가/삭제/이름 수정할 때 기본 단계를 복사해서 그 과제만의 목록으로 바꾼다.
