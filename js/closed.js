@@ -11,7 +11,7 @@ const CL_KINDS = [ // [구분, 화면 이름, 색]
   ["SIT", "SIT (BE·PK/PD 등)", "#D08A1E"],
   ["ETC", "기타", "#94A3B8"],
 ];
-const CL_LINES = [["PC", "PC", "#C87137"], ["SC", "SC", "#7C5CBF"], ["ETC", "기타", "#94A3B8"]];
+const CL_LINES = [["PC", "PC", "#C87137"], ["SC", "SC", "#7C5CBF"], ["VX", "Vx", "#0E8CA6"], ["ETC", "기타", "#94A3B8"]];
 const CL_DETAIL_KINDS = ["IIT", "OS_RMP", "OS_MKT", "SIT", "기타"];
 
 function clTypeOf(g){ return taskTypeById()[g.primary.taskTypeId] || null; }
@@ -24,7 +24,12 @@ function clKindDetail(g){
   return "기타";
 }
 const clKindGroup = (d) => d.startsWith("OS") ? "OS" : d === "기타" ? "ETC" : d;
-function clLine(g){ const t = clTypeOf(g); return t && (t.line === "PC" || t.line === "SC") ? t.line : "ETC"; }
+// 라인: 과제 유형의 PC·SC를 따르고, 유형이 Vx(백신)이면 Vx, 나머지는 기타 (상세보기에서 바꿀 수 있음)
+function clLine(g){
+  const t = clTypeOf(g);
+  if(t && (t.line === "PC" || t.line === "SC")) return t.line;
+  return t && (t.line === "VX" || /VX|백신/i.test(t.name)) ? "VX" : "ETC";
+}
 // 종료일(중단일): 상태를 '종료'('중단')로 바꾼 날, 없으면 종료월
 function clClosedDate(g){
   const stamp = g.status === "중단" ? "haltedAt" : "closedAt";
@@ -171,7 +176,7 @@ function renderClosedDashboard(){
     const tile = (label, n, color, soft, isTotal) => '<div class="subtotal-item" style="background:' + soft + ';"><div class="subtotal-label" style="color:' + color + ';">' + esc(label) + '</div>' +
       '<div class="subtotal-value">' + n + '<span class="subtotal-unit">건' + (isTotal ? '' : ' · ' + clPct(n, total) + '%') + '</span></div></div>';
     return '<div class="subtotal-grid cl-tiles">' + tile("총 " + word + " 과제", total, totalColor, totalSoft, true) + kinds.map(p => tile(p.label, p.n, p.color, "#F8FAFC")).join("") + '</div>' +
-      (total ? '<div class="cl-donuts" style="margin-top:14px;">' + clDonut(word + " · 과제 구분별", kinds, word + " 과제") + clDonut(word + " · PC / SC / 기타", lines, word + " 과제") + '</div>'
+      (total ? '<div class="cl-donuts" style="margin-top:14px;">' + clDonut(word + " · 과제 구분별", kinds, word + " 과제") + clDonut(word + " · PC / SC / Vx / 기타", lines, word + " 과제") + '</div>'
         : '<div class="empty" style="padding:18px 12px;">선택한 연도에 ' + word + '된 과제가 없어요.</div>');
   };
   return '<div class="stack"><div class="card">' + head + section(items, "종료", "#17232E", "#EEF2F6") + '</div>' +
@@ -181,7 +186,7 @@ function renderClosedDashboard(){
 }
 
 const CL_KIND_COLOR = { IIT: "#3E6FB0", OS_RMP: "#1F8A70", OS_MKT: "#1F8A70", OS: "#1F8A70", SIT: "#D08A1E", "기타": "#64748B" };
-const CL_LINE_META = { PC: ["PC", "var(--pc)", "var(--pc-soft)"], SC: ["SC", "var(--sc)", "var(--sc-soft)"], ETC: ["기타", "var(--etc)", "var(--etc-soft)"] };
+const CL_LINE_META = { PC: ["PC", "var(--pc)", "var(--pc-soft)"], SC: ["SC", "var(--sc)", "var(--sc-soft)"], VX: ["Vx", "#0E8CA6", "#E4F4F8"], ETC: ["기타", "var(--etc)", "var(--etc-soft)"] };
 const clPeriodText = (i) => i.start || i.end ? (i.start || "?") + " ~ " + (i.end || "?") : "—";
 
 function renderClosedList(halted){
@@ -209,7 +214,7 @@ function renderClosedList(halted){
   }).join("");
   return '<div class="card">' + head +
     '<div style="overflow-x:auto;"><table style="min-width:900px;"><thead><tr>' +
-      [word + '일', '과제 구분', 'PC/SC', '과제명', '과제 번호', 'CRO', '진행 기간', '총비용(천원)', 'Publication', '상세보기'].map(h => '<th>' + h + '</th>').join("") +
+      [word + '일', '과제 구분', 'PC/SC/Vx', '과제명', '과제 번호', 'CRO', '진행 기간', '총비용(천원)', 'Publication', '상세보기'].map(h => '<th>' + h + '</th>').join("") +
     '</tr></thead><tbody>' + rows + '</tbody></table></div></div>';
 }
 
@@ -237,7 +242,7 @@ function clDetailOpen(ref, newHalted){
     '<div class="modal-scroll"><div style="display:flex;gap:10px;flex-wrap:wrap;">' +
       fld("과제명 *", inp("cl-name", "text", i.name), "1 1 100%") +
       fld("과제 구분", sel("cl-kind", kinds, i.kindDetail)) +
-      fld("PC/SC", sel("cl-line", [["PC", "PC"], ["SC", "SC"], ["ETC", "기타"]], i.line)) +
+      fld("PC/SC/Vx", sel("cl-line", [["PC", "PC"], ["SC", "SC"], ["VX", "Vx"], ["ETC", "기타"]], i.line)) +
       fld(word + "일 *", inp("cl-closed", "date", dateFull) + (i.closedDate && !dateFull ? '<div style="font-size:11px;color:#94A3B8;margin-top:3px;">현재 ' + esc(i.closedDate) + ' (종료월) — 비워 두면 그대로</div>' : '')) +
       fld("과제 번호", inp("cl-proto", "text", i.protocolNo, "예: GC-IIT-001")) +
       fld("CRO", inp("cl-cro", "text", i.cro === "해당 없음" ? "" : i.cro, "여러 곳이면 쉼표로 구분"), "1 1 100%") +
