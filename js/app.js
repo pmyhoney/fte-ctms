@@ -1239,6 +1239,8 @@ function updateAssignmentStatus(id, status){
   // 종료한 날을 남긴다 — 다음 해 1월 1일부터 '종료과제' 탭으로 옮겨지는 기준
   if(status === "종료" && prevStatus !== "종료") a.closedAt = ctmsToday();
   else if(status !== "종료") delete a.closedAt;
+  if(status === "중단" && prevStatus !== "중단") a.haltedAt = ctmsToday(); // 중단한 날 — 다음 해 1월 1일부터 '중단과제 list'로
+  else if(status !== "중단") delete a.haltedAt;
   if(status !== prevStatus) logActivity('상태 변경: "'+a.taskName+'" '+prevStatus+' → '+status);
   scheduleSave();
   renderTabContent();
@@ -2686,11 +2688,12 @@ function ctmsIsOpen(g){ return g.status !== "종료" && g.status !== "중단"; }
 /* 종료과제: 종료된 해가 올해보다 앞선 과제(= 매년 1월 1일에 지난해까지 '종료'된 과제)는 CTMS 탭에서 빠지고
    '종료과제' 탭에 보인다. 기록(state.ctms 등)은 그대로 두고 보여주는 곳만 바꾸므로, 상태를 다시 바꾸면 CTMS 탭으로 돌아간다.
    종료된 해 = 상태를 '종료'로 바꾼 날(closedAt). 그 기록이 없던 예전 과제는 종료월(endPeriod)로 판단한다. */
+// 종료·중단 모두 같은 규칙: 종료(중단)한 해가 올해보다 앞서면 종료과제 탭으로 옮긴다
 function ctmsClosedYear(g){
-  if(g.status !== "종료") return null;
+  if(g.status !== "종료" && g.status !== "중단") return null;
   let y = null;
   g.members.forEach(m => {
-    const d = m.status === "종료" ? (m.closedAt || m.endPeriod) : null;
+    const d = m.status === g.status ? ((g.status === "종료" ? m.closedAt : m.haltedAt) || m.endPeriod) : null;
     if(d && (y === null || +d.slice(0, 4) > y)) y = +d.slice(0, 4);
   });
   return y;
@@ -2702,13 +2705,13 @@ function renderClosedTab(){
   const all = clAllItems(); // closed.js — 옮겨진 과제 + 직접 추가한 과제
   const years = [...new Set(all.map(i => i.year).filter(Boolean))].sort((a, b) => b - a);
   const bar = '<div class="ctms-authbar" style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:9px 12px;background:#EEF2F6;border-radius:9px;margin-bottom:12px;font-size:12.5px;color:#475569;">' +
-    '<span><b>종료과제</b> ' + all.length + '건 · ' + (isAdmin() ? '입력 가능' : '보기 전용 (관리자·팀장만 수정)') + '</span>' +
+    '<span><b>종료과제</b> 종료 ' + all.filter(i => !i.halted).length + '건 · 중단 ' + all.filter(i => i.halted).length + '건 · ' + (isAdmin() ? '입력 가능' : '보기 전용 (관리자·팀장만 수정)') + '</span>' +
     '<select class="input view-ok" onchange="ctmsSetFilter(\'closedYear\',this.value)" style="width:auto;font-size:12px;padding:5px 8px;">' +
-      '<option value="전체">종료 연도 전체</option>' +
-      years.map(y => '<option value="' + y + '"' + (String(y) === ui.closedYear ? " selected" : "") + '>' + y + '년 종료</option>').join("") +
+      '<option value="전체">연도 전체</option>' +
+      years.map(y => '<option value="' + y + '"' + (String(y) === ui.closedYear ? " selected" : "") + '>' + y + '년</option>').join("") +
     '</select></div>' +
-    '<div style="font-size:11.5px;color:#64748B;margin:-4px 2px 12px;line-height:1.5;">매년 1월 1일에 지난해까지 상태가 \'종료\'로 바뀐 과제가 CTMS 탭에서 이곳으로 옮겨져요. 과제별 정보는 \'종료과제 list\'의 상세보기에서 보고 고칠 수 있어요.</div>';
-  return bar + clSubBar() + (ui.closedSub === "list" ? renderClosedList() : renderClosedDashboard()); // closed.js
+    '<div style="font-size:11.5px;color:#64748B;margin:-4px 2px 12px;line-height:1.5;">매년 1월 1일에 지난해까지 상태가 \'종료\' 또는 \'중단\'으로 바뀐 과제가 CTMS 탭에서 이곳으로 옮겨져요. 과제별 정보는 각 list의 상세보기에서 보고 고칠 수 있어요.</div>';
+  return bar + clSubBar() + (ui.closedSub === "list" ? renderClosedList(false) : ui.closedSub === "halt" ? renderClosedList(true) : renderClosedDashboard()); // closed.js
 }
 // 마일스톤 목록은 과제별로 다를 수 있다. rec.stages가 없으면 기본 9단계를 그대로 쓰고,
 // 처음 추가/삭제/이름 수정할 때 기본 단계를 복사해서 그 과제만의 목록으로 바꾼다.
