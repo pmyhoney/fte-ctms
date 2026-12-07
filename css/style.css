@@ -248,3 +248,8 @@ body.save-blocked #tabcontent input:not(.view-ok){pointer-events:none;background
   #print-area th{background:#eee;font-weight:700;-webkit-print-color-adjust:exact;print-color-adjust:exact;}
   #print-area .pr-note{white-space:pre-wrap;}
 }
+/* 종료·중단과제 list: 가로 스크롤 없이 칸 안에서 줄바꿈, 행 클릭 = 상세보기 */
+.cl-table{min-width:0;}
+.cl-table th,.cl-table td{padding:8px 6px;}
+.cl-row{cursor:pointer;}
+.cl-row:hover td{background:#F1F7F8;}
