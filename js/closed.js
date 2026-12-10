@@ -203,7 +203,7 @@ function renderClosedList(halted){
   const head ='<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:10px;">' +
     '<div style="font-weight:800;font-size:15px;">' + word + '과제 누적 list <span style="font-size:12.5px;font-weight:600;color:#64748B;">' + items.length + '건 · 최근 ' + word + ' 순</span></div>' +
     (isAdmin() ? '<button class="add-btn view-ok" onclick="clDetailOpen(null,' + !!halted + ')">' + icon('plus', 13) + ' ' + word + '과제 추가</button>' : '') + '</div>' +
-    '<div style="font-size:11.5px;color:#94A3B8;margin-bottom:8px;">총비용 = 천원 (따로 입력하지 않으면 비용 탭 집행 합계) · Publication = 게재월 (따로 입력하지 않으면 마일스톤 실적) · 행을 누르면 상세보기가 열려요</div>' + filt;
+    '<div style="font-size:11.5px;color:#94A3B8;margin-bottom:8px;">총비용 = 천원 (따로 입력하지 않으면 비용 탭 집행 합계)' + (halted ? '' : ' · Publication = 게재 여부 (게재월은 상세보기에서 확인)') + ' · 행을 누르면 상세보기가 열려요</div>' + filt;
   if(items.length === 0) return '<div class="card">' + head + '<div class="empty">선택한 조건에 ' + word + '된 과제가 없어요.</div></div>';
   const rows = items.map(i => {
     const ln = CL_LINE_META[i.line] || CL_LINE_META.ETC;
@@ -216,12 +216,12 @@ function renderClosedList(halted){
       '<td style="text-align:left;">' + esc(i.cro || "—") + '</td>' +
       '<td style="white-space:nowrap;font-size:12px;">' + esc(clPeriodText(i)) + '</td>' +
       '<td style="text-align:right;white-space:nowrap;font-size:12px;font-variant-numeric:tabular-nums;">' + (Number(i.cost) ? fmtK(Number(i.cost)) : "—") + '</td>' +
-      '<td style="white-space:nowrap;">' + (i.pub ? '<b style="color:#16A34A;">Y</b> <span style="font-size:11px;color:#94A3B8;">' + esc(i.pub) + '</span>' : '<span style="color:#94A3B8;">N</span>') + '</td>' +
+      (halted ? '' : '<td>' + (i.pub ? '<b style="color:#16A34A;">Y</b>' : '<span style="color:#94A3B8;">N</span>') + '</td>') + // 게재월은 상세보기에서만
     '</tr>';
   }).join("");
   return '<div class="card">' + head +
     '<div style="overflow-x:auto;"><table class="cl-table"><thead><tr>' +
-      [word + '일', '과제 구분', 'PC/SC/Vx', '과제명', '과제 번호', 'CRO', '진행 기간', '총비용(천원)', 'Publication'].map(h => '<th>' + h + '</th>').join("") +
+      [word + '일', '과제 구분', 'PC/SC/Vx', '과제명', '과제 번호', 'CRO', '진행 기간', '총비용(천원)'].concat(halted ? [] : ['Publication']).map(h => '<th>' + h + '</th>').join("") +
     '</tr></thead><tbody>' + rows + '</tbody></table></div></div>';
 }
 
