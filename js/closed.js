@@ -58,7 +58,7 @@ function clGroupItem(g){
     start: o.start || g.members.map(m => m.startPeriod).filter(Boolean).sort()[0] || "",
     end: o.end || g.members.map(m => m.endPeriod).filter(Boolean).sort().pop() || "",
     cost: clHas(o, "cost") ? o.cost : clCost(g), autoCost: clCost(g),
-    pub: clHas(o, "pub") ? o.pub : clPublication(g), pubNote: o.pubNote || "", note: o.note || "",
+    pub: clHas(o, "pub") ? o.pub : clPublication(g), pubNote: o.pubNote || "", note: o.note || "", ip: !!o.ip,
   };
 }
 function clManualItem(m){
@@ -203,7 +203,7 @@ function renderClosedList(halted){
   const head ='<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:10px;">' +
     '<div style="font-weight:800;font-size:15px;">' + word + '과제 누적 list <span style="font-size:12.5px;font-weight:600;color:#64748B;">' + items.length + '건 · 최근 ' + word + ' 순</span></div>' +
     (isAdmin() ? '<button class="add-btn view-ok" onclick="clDetailOpen(null,' + !!halted + ')">' + icon('plus', 13) + ' ' + word + '과제 추가</button>' : '') + '</div>' +
-    '<div style="font-size:11.5px;color:#94A3B8;margin-bottom:8px;">총비용 = 천원 (따로 입력하지 않으면 비용 탭 집행 합계)' + (halted ? '' : ' · Publication = 게재 여부 (게재월은 상세보기에서 확인)') + ' · 행을 누르면 상세보기가 열려요</div>' + filt;
+    '<div style="font-size:11.5px;color:#94A3B8;margin-bottom:8px;">총비용 = 천원 (따로 입력하지 않으면 비용 탭 집행 합계)' + (halted ? '' : ' · IP = IIT의 IP 제공 여부 · Publication = 게재 여부 (게재월은 상세보기에서 확인)') + ' · 행을 누르면 상세보기가 열려요</div>' + filt;
   if(items.length === 0) return '<div class="card">' + head + '<div class="empty">선택한 조건에 ' + word + '된 과제가 없어요.</div></div>';
   const rows = items.map(i => {
     const ln = CL_LINE_META[i.line] || CL_LINE_META.ETC;
@@ -216,12 +216,13 @@ function renderClosedList(halted){
       '<td style="text-align:left;">' + esc(i.cro || "—") + '</td>' +
       '<td style="white-space:nowrap;font-size:12px;">' + esc(clPeriodText(i)) + '</td>' +
       '<td style="text-align:right;white-space:nowrap;font-size:12px;font-variant-numeric:tabular-nums;">' + (Number(i.cost) ? fmtK(Number(i.cost)) : "—") + '</td>' +
+      (halted ? '' : '<td>' + (i.kindDetail !== "IIT" ? '<span style="color:#CBD5E1;">—</span>' : i.ip ? '<b style="color:#16A34A;">Y</b>' : '<span style="color:#94A3B8;">N</span>') + '</td>') + // IP 제공 (IIT만)
       (halted ? '' : '<td>' + (i.pub ? '<b style="color:#16A34A;">Y</b>' : '<span style="color:#94A3B8;">N</span>') + '</td>') + // 게재월은 상세보기에서만
     '</tr>';
   }).join("");
   return '<div class="card">' + head +
     '<div style="overflow-x:auto;"><table class="cl-table"><thead><tr>' +
-      [word + '일', '과제 구분', 'PC/SC/Vx', '과제명', '과제 번호', 'CRO', '진행 기간', '총비용(천원)'].concat(halted ? [] : ['Publication']).map(h => '<th>' + h + '</th>').join("") +
+      [word + '일', '과제 구분', 'PC/SC/Vx', '과제명', '과제 번호', 'CRO', '진행 기간', '총비용(천원)'].concat(halted ? [] : ['IP', 'Publication']).map(h => '<th>' + h + '</th>').join("") +
     '</tr></thead><tbody>' + rows + '</tbody></table></div></div>';
 }
 
@@ -248,7 +249,7 @@ function clDetailOpen(ref, newHalted){
     '<div style="font-weight:800;font-size:14px;margin-bottom:12px;">' + (ref ? word + '과제 상세보기' : word + '과제 추가') + (edit ? '' : ' <span style="font-size:11.5px;font-weight:600;color:#94A3B8;">보기 전용 (관리자·팀장만 수정)</span>') + '</div>' +
     '<div class="modal-scroll"><div style="display:flex;gap:10px;flex-wrap:wrap;">' +
       fld("과제명 *", inp("cl-name", "text", i.name), "1 1 100%") +
-      fld("과제 구분", sel("cl-kind", kinds, i.kindDetail)) +
+      fld("과제 구분", sel("cl-kind", kinds, i.kindDetail).replace('<select ', '<select onchange="clIpToggle(this.value)" ')) +
       fld("PC/SC/Vx", sel("cl-line", [["PC", "PC"], ["SC", "SC"], ["VX", "Vx"], ["ETC", "기타"]], i.line)) +
       fld(word + "일 *", inp("cl-closed", "date", dateFull) + (i.closedDate && !dateFull ? '<div style="font-size:11px;color:#94A3B8;margin-top:3px;">현재 ' + esc(i.closedDate) + ' (종료월) — 비워 두면 그대로</div>' : '')) +
       fld("과제 번호", inp("cl-proto", "text", i.protocolNo, "예: GC-IIT-001")) +
@@ -256,6 +257,7 @@ function clDetailOpen(ref, newHalted){
       fld("시작월", inp("cl-start", "month", i.start)) +
       fld("종료월", inp("cl-end", "month", i.end)) +
       fld("총비용 (천원)", inp("cl-cost", "number", costRaw, isGroup ? "비우면 비용 탭 집행 합계 " + fmtK(i.autoCost) : "")) +
+      (i.halted ? '' : '<div id="cl-ip-wrap" class="field" style="flex:1 1 100%;min-width:0;display:' + (i.kindDetail === "IIT" ? "block" : "none") + ';"><label style="display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:700;cursor:pointer;"><input id="cl-ip" type="checkbox"' + (i.ip ? " checked" : "") + dis + '/> IP 제공 (IIT)</label></div>') + // IIT일 때만 보임
       fld("Publication 게재월", inp("cl-pub", "month", i.pub, "") + '<div style="font-size:11px;color:#94A3B8;margin-top:3px;">비워 두면 N</div>') +
       fld("논문 정보", inp("cl-pubnote", "text", i.pubNote, "예: 저자, 저널명, 연도"), "1 1 100%") +
       fld("메모", '<textarea id="cl-note" class="input" rows="2" style="resize:vertical;"' + dis + '>' + esc(i.note || "") + '</textarea>', "1 1 100%") +
@@ -268,6 +270,7 @@ function clDetailOpen(ref, newHalted){
     '</div>', "wide"
   );
 }
+function clIpToggle(kind){ const w = document.getElementById("cl-ip-wrap"); if(w) w.style.display = kind === "IIT" ? "block" : "none"; }
 function clDetailSave(ref, newHalted){
   if(!isAdmin()) return;
   const v = (id) => (document.getElementById(id).value || "").trim();
@@ -278,6 +281,8 @@ function clDetailSave(ref, newHalted){
   const costIn = v("cl-cost");
   const info = { kind: v("cl-kind"), line: v("cl-line"), start, end, pub: v("cl-pub"), pubNote: v("cl-pubnote"), note: v("cl-note") };
   if(costIn !== "") info.cost = Number(costIn) || 0;
+  const ipBox = document.getElementById("cl-ip");
+  if(ipBox && info.kind === "IIT" && ipBox.checked) info.ip = true; // IP 제공 여부 (IIT만)
   const item = ref ? clFindItem(ref) : null;
   const halted = item ? item.halted : !!newHalted, word = halted ? "중단" : "종료";
   if(item && item.src === "g"){
