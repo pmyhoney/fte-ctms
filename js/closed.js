@@ -81,6 +81,7 @@ function clSubBar(){
   return '<div style="display:flex;gap:6px;margin-bottom:14px;">' + btn("dash", "대시보드") + btn("list", "종료과제 list") + btn("halt", "중단과제 list") + '</div>';
 }
 function clSetSub(id){ state.ctmsUi.closedSub = id; renderTabContent(); }
+function clSetKind(k){ state.ctmsUi.closedKind = k; renderTabContent(); }
 function clToggleTrend(){ state.ctmsUi.closedTrend = !state.ctmsUi.closedTrend; renderTabContent(); }
 
 /* ---- 도넛 그래프 (SVG) ---- */
@@ -191,12 +192,19 @@ const clPeriodText = (i) => i.start || i.end ? (i.start || "?") + " ~ " + (i.end
 
 function renderClosedList(halted){
   const word = halted ? "중단" : "종료";
-  const items = clItems(halted).sort((a, b) => (b.closedDate || "").localeCompare(a.closedDate || "") || a.name.localeCompare(b.name, "ko"));
-  const head = '<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:10px;">' +
+  const all = clItems(halted), kf = state.ctmsUi.closedKind || "전체";
+  const items = all.filter(i => kf === "전체" || i.kindDetail === kf).sort((a, b) => (b.closedDate || "").localeCompare(a.closedDate || "") || a.name.localeCompare(b.name, "ko"));
+  // 과제 구분 필터 (종료·중단 list 공통)
+  const chip = (k) => { const on = kf === k, n = k === "전체" ? all.length : all.filter(i => i.kindDetail === k).length;
+    return '<button class="view-ok" onclick="clSetKind(\'' + k + '\')" style="padding:5px 12px;border-radius:999px;border:1px solid ' + (on ? "var(--accent)" : "var(--border)") +
+      ';background:' + (on ? "var(--accent)" : "#fff") + ';color:' + (on ? "#fff" : "#475569") + ';font-size:12.5px;font-weight:700;">' + k + ' <span style="opacity:.75;font-weight:600;">' + n + '</span></button>'; };
+  const filt = '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:10px;"><span style="font-size:12px;font-weight:700;color:#64748B;margin-right:2px;">과제 구분</span>' +
+    ["전체", "SIT", "IIT", "OS_RMP", "OS_MKT"].map(chip).join("") + '</div>';
+  const head ='<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:10px;">' +
     '<div style="font-weight:800;font-size:15px;">' + word + '과제 누적 list <span style="font-size:12.5px;font-weight:600;color:#64748B;">' + items.length + '건 · 최근 ' + word + ' 순</span></div>' +
     (isAdmin() ? '<button class="add-btn view-ok" onclick="clDetailOpen(null,' + !!halted + ')">' + icon('plus', 13) + ' ' + word + '과제 추가</button>' : '') + '</div>' +
-    '<div style="font-size:11.5px;color:#94A3B8;margin-bottom:8px;">총비용 = 천원 (따로 입력하지 않으면 비용 탭 집행 합계) · Publication = 게재월 (따로 입력하지 않으면 마일스톤 실적) · 행을 누르면 상세보기가 열려요</div>';
-  if(items.length === 0) return '<div class="card">' + head + '<div class="empty">선택한 연도에 ' + word + '된 과제가 없어요.</div></div>';
+    '<div style="font-size:11.5px;color:#94A3B8;margin-bottom:8px;">총비용 = 천원 (따로 입력하지 않으면 비용 탭 집행 합계) · Publication = 게재월 (따로 입력하지 않으면 마일스톤 실적) · 행을 누르면 상세보기가 열려요</div>' + filt;
+  if(items.length === 0) return '<div class="card">' + head + '<div class="empty">선택한 조건에 ' + word + '된 과제가 없어요.</div></div>';
   const rows = items.map(i => {
     const ln = CL_LINE_META[i.line] || CL_LINE_META.ETC;
     return '<tr class="cl-row" title="클릭하면 상세보기" onclick="clDetailOpen(\'' + i.src + ':' + esc(i.key) + '\')">' +
