@@ -82,6 +82,7 @@ function clSubBar(){
 }
 function clSetSub(id){ state.ctmsUi.closedSub = id; renderTabContent(); }
 function clSetKind(k){ state.ctmsUi.closedKind = k; renderTabContent(); }
+function clSetLine(l){ state.ctmsUi.closedLine = l; renderTabContent(); }
 function clToggleTrend(){ state.ctmsUi.closedTrend = !state.ctmsUi.closedTrend; renderTabContent(); }
 
 /* ---- 도넛 그래프 (SVG) ---- */
@@ -192,14 +193,15 @@ const clPeriodText = (i) => i.start || i.end ? (i.start || "?") + " ~ " + (i.end
 
 function renderClosedList(halted){
   const word = halted ? "중단" : "종료";
-  const all = clItems(halted), kf = state.ctmsUi.closedKind || "전체";
-  const items = all.filter(i => kf === "전체" || i.kindDetail === kf).sort((a, b) => (b.closedDate || "").localeCompare(a.closedDate || "") || a.name.localeCompare(b.name, "ko"));
-  // 과제 구분 필터 (종료·중단 list 공통)
-  const chip = (k) => { const on = kf === k, n = k === "전체" ? all.length : all.filter(i => i.kindDetail === k).length;
-    return '<button class="view-ok" onclick="clSetKind(\'' + k + '\')" style="padding:5px 12px;border-radius:999px;border:1px solid ' + (on ? "var(--accent)" : "var(--border)") +
-      ';background:' + (on ? "var(--accent)" : "#fff") + ';color:' + (on ? "#fff" : "#475569") + ';font-size:12.5px;font-weight:700;">' + k + ' <span style="opacity:.75;font-weight:600;">' + n + '</span></button>'; };
-  const filt = '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:10px;"><span style="font-size:12px;font-weight:700;color:#64748B;margin-right:2px;">과제 구분</span>' +
-    ["전체", "SIT", "IIT", "OS_RMP", "OS_MKT"].map(chip).join("") + '</div>';
+  const all = clItems(halted), kf = state.ctmsUi.closedKind || "전체", lf = state.ctmsUi.closedLine || "전체";
+  const inKind = (i, k) => k === "전체" || i.kindDetail === k, inLine = (i, l) => l === "전체" || (CL_LINE_META[i.line] ? i.line : "ETC") === l;
+  const items = all.filter(i => inKind(i, kf) && inLine(i, lf)).sort((a, b) => (b.closedDate || "").localeCompare(a.closedDate || "") || a.name.localeCompare(b.name, "ko"));
+  // 과제 구분·품목 필터 (종료·중단 list 공통) — 건수는 다른 쪽 필터를 반영한 값
+  const chip = (fn, id, label, on, n) => '<button class="view-ok" onclick="' + fn + '(\'' + id + '\')" style="padding:5px 12px;border-radius:999px;border:1px solid ' + (on ? "var(--accent)" : "var(--border)") +
+      ';background:' + (on ? "var(--accent)" : "#fff") + ';color:' + (on ? "#fff" : "#475569") + ';font-size:12.5px;font-weight:700;">' + label + ' <span style="opacity:.75;font-weight:600;">' + n + '</span></button>';
+  const chipRow = (title, chips) => '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:8px;"><span style="font-size:12px;font-weight:700;color:#64748B;min-width:52px;">' + title + '</span>' + chips.join("") + '</div>';
+  const filt = chipRow("과제 구분", ["전체", "SIT", "IIT", "OS_RMP", "OS_MKT"].map(k => chip("clSetKind", k, k, kf === k, all.filter(i => inKind(i, k) && inLine(i, lf)).length))) +
+    chipRow("품목", [["전체", "전체"]].concat(CL_LINES).map(([l, label]) => chip("clSetLine", l, label, lf === l, all.filter(i => inKind(i, kf) && inLine(i, l)).length)));
   const head ='<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:10px;">' +
     '<div style="font-weight:800;font-size:15px;">' + word + '과제 누적 list <span style="font-size:12.5px;font-weight:600;color:#64748B;">' + items.length + '건 · 최근 ' + word + ' 순</span></div>' +
     (isAdmin() ? '<button class="add-btn view-ok" onclick="clDetailOpen(null,' + !!halted + ')">' + icon('plus', 13) + ' ' + word + '과제 추가</button>' : '') + '</div>' +
