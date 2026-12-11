@@ -177,7 +177,7 @@ function renderClosedDashboard(){
     const tile = (label, n, color, soft, isTotal) => '<div class="subtotal-item" style="background:' + soft + ';"><div class="subtotal-label" style="color:' + color + ';">' + esc(label) + '</div>' +
       '<div class="subtotal-value">' + n + '<span class="subtotal-unit">건' + (isTotal ? '' : ' · ' + clPct(n, total) + '%') + '</span></div></div>';
     return '<div class="subtotal-grid cl-tiles">' + tile("총 " + word + " 과제", total, totalColor, totalSoft, true) + kinds.map(p => tile(p.label, p.n, p.color, "#F8FAFC")).join("") + '</div>' +
-      (total ? '<div class="cl-donuts" style="margin-top:14px;">' + clDonut(word + " · 과제 구분별", kinds, word + " 과제") + clDonut(word + " · PC / SC / Vx / 기타", lines, word + " 과제") + '</div>'
+      (total ? '<div class="cl-donuts" style="margin-top:14px;">' + clDonut(word + " · 과제 구분별", kinds, word + " 과제") + clDonut(word + " · 품목별", lines, word + " 과제") + '</div>'
         : '<div class="empty" style="padding:18px 12px;">선택한 연도에 ' + word + '된 과제가 없어요.</div>');
   };
   return '<div class="stack"><div class="card">' + head + section(items, "종료", "#17232E", "#EEF2F6") + '</div>' +
