@@ -222,7 +222,7 @@ function renderClosedList(halted){
   }).join("");
   return '<div class="card">' + head +
     '<div style="overflow-x:auto;"><table class="cl-table"><thead><tr>' +
-      [word + '일', '과제 구분', 'PC/SC/Vx', '과제명', '과제 번호', 'CRO', '진행 기간', '총비용(천원)'].concat(halted ? [] : ['IP', 'Publication']).map(h => '<th>' + h + '</th>').join("") +
+      [word + '일', '과제 구분', '품목', '과제명', '과제 번호', 'CRO', '진행 기간', '총비용(천원)'].concat(halted ? [] : ['IP', 'Publication']).map(h => '<th>' + h + '</th>').join("") +
     '</tr></thead><tbody>' + rows + '</tbody></table></div></div>';
 }
 
@@ -250,7 +250,7 @@ function clDetailOpen(ref, newHalted){
     '<div class="modal-scroll"><div style="display:flex;gap:10px;flex-wrap:wrap;">' +
       fld("과제명 *", inp("cl-name", "text", i.name), "1 1 100%") +
       fld("과제 구분", sel("cl-kind", kinds, i.kindDetail).replace('<select ', '<select onchange="clIpToggle(this.value)" ')) +
-      fld("PC/SC/Vx", sel("cl-line", [["PC", "PC"], ["SC", "SC"], ["VX", "Vx"], ["ETC", "기타"]], i.line)) +
+      fld("품목", sel("cl-line", [["PC", "PC"], ["SC", "SC"], ["VX", "Vx"], ["ETC", "기타"]], i.line)) +
       fld(word + "일 *", inp("cl-closed", "date", dateFull) + (i.closedDate && !dateFull ? '<div style="font-size:11px;color:#94A3B8;margin-top:3px;">현재 ' + esc(i.closedDate) + ' (종료월) — 비워 두면 그대로</div>' : '')) +
       fld("과제 번호", inp("cl-proto", "text", i.protocolNo, "예: GC-IIT-001")) +
       fld("CRO", inp("cl-cro", "text", i.cro === "해당 없음" ? "" : i.cro, "여러 곳이면 쉼표로 구분"), "1 1 100%") +
