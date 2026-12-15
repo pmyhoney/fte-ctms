@@ -649,6 +649,7 @@ const EXPORT_SECTIONS = [
   { key: "wfh", label: "재택", writerOnly: true }, // 뷰어는 재택 기록이 없으므로 숨김 (탭과 같은 기준)
   { key: "weekly", label: "주간보고" },
   { key: "training", label: "교육" },
+  { key: "kol", label: "KOL" },
   { key: "iit", label: "IIT 관리" },
   { key: "closed", label: "종료과제" },
 ];
@@ -699,6 +700,7 @@ async function exportExcel(keys){
   if(keys.includes("fte")) fteExportSheets(wb);
   if(keys.includes("ctms")) ctmsExportSheets(wb);
   await worklogExportSheets(wb, keys); // worklog.js — 재택·주간보고·교육 (Supabase에서 불러옴)
+  if(keys.includes("kol")) await kolExportSheets(wb); // kol.js
   if(keys.includes("iit")) await iitExportSheets(wb); // iit.js
   if(keys.includes("closed")) clExportSheets(wb); // closed.js
   const all = exportSections().every(s => keys.includes(s.key));

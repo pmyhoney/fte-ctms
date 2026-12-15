@@ -546,16 +546,29 @@ async function kolUploadRun(){
 
 // 지금 필터로 보이는 명단을 엑셀로. 열 이름은 업로드 양식과 같아서 고친 뒤 그대로 다시 올릴 수 있다.
 // (협조도 평가는 화면에서만 보여주고 파일에는 넣지 않는다 — 원본 디렉토리와 같은 기준)
+const kolExportRow = (p) => ({
+  "성명": p.name, "구분": p.tier || "-", "학회": p.society || "-", "직위/역할": p.role || "-", "소속병원": p.hospital || "-",
+  "학력": p.education || "-", "주요 경력": p.career || "-", "연구/논문 실적": p.papers || "-",
+  "참여 임상연구": kolList(p.trials).join(", ") || "-", "참여 임상 상세": p.trialDetail || "-", "비고": p.note || "-",
+});
+const KOL_EXPORT_WIDTHS = [10, 20, 14, 26, 24, 24, 40, 40, 24, 24, 26].map(wch => ({ wch }));
+// 헤더 '엑셀 내보내기'(app.js exportExcel)용: 화면의 필터와 상관없이 모든 TA 분류의 명단을 한 시트에 담는다
+async function kolExportSheets(wb){
+  const [cats, rows] = await Promise.all([
+    sbFetchAll(() => sb.from("kol_categories").select("id,name").order("sort").order("created_at")), // worklog.js
+    sbFetchAll(() => sb.from("kols").select("id,category_id,data").order("id")),
+  ]);
+  const data = cats.flatMap(c => rows.filter(x => x.category_id === c.id).map(x => x.data)
+    .sort((a, b) => (a.name || "").localeCompare(b.name || "", "ko"))
+    .map(p => Object.assign({ "TA 분류": c.name }, kolExportRow(p))));
+  appendSheetOrEmpty(wb, data, "KOL"); // app.js
+  if(data.length) wb.Sheets["KOL"]["!cols"] = [{ wch: 18 }].concat(KOL_EXPORT_WIDTHS);
+}
 async function kolExport(){
   const list = kolFiltered();
   if(list.length === 0){ showToast("내려받을 명단이 없어요. 필터를 확인해 주세요.", { error: true }); return; }
-  const data = list.map(p => ({
-    "성명": p.name, "구분": p.tier || "-", "학회": p.society || "-", "직위/역할": p.role || "-", "소속병원": p.hospital || "-",
-    "학력": p.education || "-", "주요 경력": p.career || "-", "연구/논문 실적": p.papers || "-",
-    "참여 임상연구": kolList(p.trials).join(", ") || "-", "참여 임상 상세": p.trialDetail || "-", "비고": p.note || "-",
-  }));
-  const ws = XLSX.utils.json_to_sheet(data);
-  ws["!cols"] = [{ wch: 10 }, { wch: 20 }, { wch: 14 }, { wch: 26 }, { wch: 24 }, { wch: 24 }, { wch: 40 }, { wch: 40 }, { wch: 24 }, { wch: 24 }, { wch: 26 }];
+  const ws = XLSX.utils.json_to_sheet(list.map(kolExportRow));
+  ws["!cols"] = KOL_EXPORT_WIDTHS;
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, "KOL 목록");
   const cat = kol.cats.find(c => c.id === kol.cat), f = kol.f, parts = [cat ? cat.name.replace(/[\\/:*?"<>|]/g, "_") : ""];
