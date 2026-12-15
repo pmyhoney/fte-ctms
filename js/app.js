@@ -1231,15 +1231,35 @@ function statusSelectHtml(a){
     STATUS_ORDER.map(s => '<option value="'+s+'"'+(s===st?" selected":"")+'>'+s+'</option>').join("") +
     '</select>';
 }
+// 종료일(closedAt)·중단일(haltedAt) 기본값: 종료월이 지난 달이면 그 달 말일, 아니면 오늘.
+// (지난해에 끝난 과제를 올해 뒤늦게 '중단'으로 바꿔도 지난해 과제로 분류되게)
+function closeStampDefault(a){
+  if(!a.endPeriod || a.endPeriod >= currentPeriod()) return ctmsToday();
+  const [y, m] = a.endPeriod.split("-").map(Number);
+  return a.endPeriod + "-" + String(new Date(y, m, 0).getDate()).padStart(2, "0");
+}
+const closeStampKey = (status) => status === "종료" ? "closedAt" : status === "중단" ? "haltedAt" : null;
+function setCloseStamp(id, val){ // 상태 변경 창에서 종료일·중단일 고치기
+  const a = state.assignments.find(x => x.id === id), key = a && closeStampKey(a.status);
+  if(!key) return;
+  if(!val || val < "2000-01-01" || val > ctmsToday()){
+    showToast(a.status + "일은 오늘까지의 날짜로 입력해 주세요", { error: true });
+    document.getElementById("modal-close-date").value = a[key];
+    return;
+  }
+  a[key] = val;
+  scheduleSave();
+  renderTabContent();
+}
 function updateAssignmentStatus(id, status){
   const a = state.assignments.find(x => x.id === id);
   if(!a) return;
   const prevStatus = a.status || "준비중";
   a.status = status;
   // 종료한 날을 남긴다 — 다음 해 1월 1일부터 '종료과제' 탭으로 옮겨지는 기준
-  if(status === "종료" && prevStatus !== "종료") a.closedAt = ctmsToday();
+  if(status === "종료" && prevStatus !== "종료") a.closedAt = closeStampDefault(a);
   else if(status !== "종료") delete a.closedAt;
-  if(status === "중단" && prevStatus !== "중단") a.haltedAt = ctmsToday(); // 중단한 날 — 다음 해 1월 1일부터 '중단과제 list'로
+  if(status === "중단" && prevStatus !== "중단") a.haltedAt = closeStampDefault(a); // 중단한 날 — 다음 해 1월 1일부터 '중단과제 list'로
   else if(status !== "중단") delete a.haltedAt;
   if(status !== prevStatus) logActivity('상태 변경: "'+a.taskName+'" '+prevStatus+' → '+status);
   scheduleSave();
@@ -1248,6 +1268,9 @@ function updateAssignmentStatus(id, status){
   if(status !== prevStatus){
     showModal(
       '<div style="font-weight:800;font-size:14px;margin-bottom:6px;">'+esc(a.taskName)+'</div>' +
+      (closeStampKey(status) ? '<div class="field-label">'+status+'일</div>' +
+        '<input type="date" id="modal-close-date" class="input" max="'+ctmsToday()+'" value="'+a[closeStampKey(status)]+'" onchange="setCloseStamp(\''+a.id+'\', this.value)"/>' +
+        '<div style="font-size:11.5px;color:#64748B;margin:4px 0 14px;line-height:1.5;">실제로 '+status+'된 날짜로 맞춰 주세요. 지난해 이전 날짜면 바로 종료과제 탭의 \''+status+'과제 list\'로 옮겨지고, 올해 날짜면 내년 1월 1일에 옮겨져요.</div>' : '') +
       '<div style="font-size:12.5px;color:#475569;margin-bottom:14px;">상태를 \''+prevStatus+'\' → \''+status+'\'(으)로 변경했어요. '+periodLabel(currentPeriod())+' 기준 FTE도 함께 조정할까요?</div>' +
       '<input type="number" step="0.01" min="0" id="modal-fte-input" class="input" value="'+a.fte+'" style="margin-bottom:14px;"/>' +
       '<div style="display:flex;gap:8px;">' +
@@ -1439,8 +1462,11 @@ function updateAssignmentPeriod(id){
   const prevLabel = a.startPeriod+'~'+(a.endPeriod||"진행중");
   const nextLabel = start+'~'+(ongoing?"진행중":end);
   const note = (noteInput.value || "").trim();
+  const endChanged = (a.endPeriod || "") !== end;
   a.startPeriod = start;
   a.endPeriod = ongoing ? null : end;
+  // 이미 종료·중단된 과제의 종료월을 지난 달로 고치면 종료일·중단일도 맞춘다
+  if(endChanged && closeStampKey(a.status) && end && end < currentPeriod()) a[closeStampKey(a.status)] = closeStampDefault(a);
   if(note) a.periodNote = note;
   delete state.expandedPeriodEdit[id];
   logActivity('배정 기간 수정: "'+a.taskName+'" '+prevLabel+' → '+nextLabel+(note?' (사유: '+note+')':''));
@@ -1857,10 +1883,12 @@ function addAssignment(){
     productId = newProduct.id;
   }
 
-  state.assignments.push({
+  const added = {
     id: uid("as"), memberId, taskTypeId, productId: productId || null, taskName, fte,
     startPeriod, endPeriod: ongoing ? null : endPeriod, status, overrides: {},
-  });
+  };
+  if(closeStampKey(status)) added[closeStampKey(status)] = closeStampDefault(added); // 처음부터 종료·중단으로 추가한 경우
+  state.assignments.push(added);
   const memberForLog = state.members.find(x => x.id === memberId);
   logActivity('배정 추가: "'+taskName+'"'+(memberForLog?' → '+memberForLog.name:''));
   scheduleSave();
