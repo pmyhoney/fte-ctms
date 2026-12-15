@@ -491,17 +491,69 @@ function confirmFreshStart(){
 }
 
 /* ---------------- backup / restore (JSON file, independent of storage) ---------------- */
-async function downloadBackup(){
-  const payload = {
-    taskTypes: state.taskTypes, members: state.members, products: state.products, assignments: state.assignments,
-    ctms: state.ctms, ctmsIssues: state.ctmsIssues, ctmsCost: state.ctmsCost, ctmsContracts: state.ctmsContracts, closedManual: state.closedManual, ctmsExcluded: state.ctmsExcluded,
-    exportedAt: new Date().toISOString()
+/* 백업 파일 구조 (version 2): 화면의 탭마다 한 묶음씩 tabs 아래에 담는다.
+   fte·ctms·closed는 app_state(화면에 올라와 있는 데이터), 나머지는 각 테이블에서 전체를 새로 불러온다.
+   재택은 DB 정책상 관리자·팀장만 팀 전체를 볼 수 있어 회원은 본인 기록만 담긴다(scope로 표시). */
+async function backupPayload(){
+  const all = (table, order) => sbFetchAll(() => sb.from(table).select("*").order(order)); // worklog.js
+  const wfhScope = isAdmin() ? "all" : canWrite() ? "own" : "none";
+  const [wfhDays, weeklyRows, trainings, txSessions, kolCategories, kols, iitProjects, profiles] = await Promise.all([
+    wfhScope === "none" ? [] : all("wfh_days", "id"), all("weekly_reports", "id"), all("trainings", "id"), all("tx_sessions", "id"),
+    all("kol_categories", "id"), all("kols", "id"), all("iit_projects", "id"),
+    sbFetchAll(() => sb.from("profiles").select("id,name,member_id").order("id")),
+  ]);
+  const names = {};
+  profiles.forEach(p => { names[p.id] = p.name; });
+  const tabs = {
+    fte: { taskTypes: state.taskTypes, members: state.members, products: state.products, assignments: state.assignments },
+    ctms: { ctms: state.ctms, ctmsIssues: state.ctmsIssues, ctmsCost: state.ctmsCost, ctmsContracts: state.ctmsContracts, ctmsExcluded: state.ctmsExcluded },
+    wfh: { scope: wfhScope, days: wfhDays.map(d => Object.assign({}, d, { user_name: d.user_name || names[d.user_id] || "" })) },
+    weekly: { reports: weeklyRows },
+    training: { trainings, txSessions },
+    kol: { categories: kolCategories, kols },
+    iit: { projects: iitProjects },
+    // 원본 = fte·ctms의 종료·중단 과제 + closedManual. list는 화면에 보이는 목록을 그대로 옮긴 참고용
+    closed: { closedManual: state.closedManual || [], list: clAllItems() },
   };
-  const saved = await saveFileToViewer("FTE_백업_" + currentPeriod() + ".json", JSON.stringify(payload, null, 2), "application/json");
+  return {
+    format: "fte-ctms-backup", version: 2, exportedAt: new Date().toISOString(),
+    counts: {
+      "FTE 관리": state.assignments.length, "CTMS": Object.keys(state.ctms).length, "재택": wfhDays.length, "주간보고": weeklyRows.length,
+      "교육": trainings.length, "팀내 전달교육": txSessions.length, "KOL": kols.length, "IIT 관리": iitProjects.length, "종료·중단과제": tabs.closed.list.length,
+    },
+    tabs, activityLog: state.activityLog || [],
+  };
+}
+let backupBusy = false;
+async function downloadBackup(){
+  if(backupBusy) return;
+  backupBusy = true;
+  showToast("전체 탭의 백업을 만드는 중이에요…");
+  let payload;
+  try{ payload = await backupPayload(); }
+  catch(e){ // 일부만 담긴 백업은 만들지 않는다
+    showToast("백업을 만들지 못했어요: " + (e && e.message ? e.message : e), { error: true });
+    return;
+  }finally{ backupBusy = false; }
+  const saved = await saveFileToViewer("업무관리_백업_" + todayYmd() + ".json", JSON.stringify(payload, null, 2), "application/json");
   if(!saved) return;
   state.lastBackupMeta = { ts: new Date().toISOString() };
   try{ await window.storage.set(LAST_BACKUP_KEY, JSON.stringify(state.lastBackupMeta), false); }catch(e){ /* best effort */ }
   renderHeader();
+  const scope = payload.tabs.wfh.scope;
+  showModal(
+    '<div style="font-weight:800;font-size:14px;margin-bottom:8px;">백업을 내려받았어요</div>' +
+    Object.keys(payload.counts).map(k => '<div style="display:flex;justify-content:space-between;font-size:13px;padding:5px 2px;border-bottom:1px solid #F1F5F9;"><span>' + k + '</span><b>' + payload.counts[k] + '건</b></div>').join("") +
+    (scope === "all" ? '' : '<div style="font-size:11.5px;color:#B45309;margin-top:8px;line-height:1.5;">' + (scope === "own" ? '재택은 내 기록만 담겼어요. 팀 전체 백업은 관리자·팀장 계정으로 받아 주세요.' : '뷰어 계정은 재택 기록을 볼 수 없어 재택은 빠졌어요.') + '</div>') +
+    '<div style="font-size:11.5px;color:#64748B;margin:8px 0 14px;line-height:1.5;">팀의 업무 정보가 모두 들어 있으니 파일을 안전한 곳에 보관해 주세요.</div>' +
+    '<button class="primary-btn" onclick="closeModal()">확인</button>'
+  );
+}
+// version 2 백업(탭별 묶음)을 불러오기에서 쓰던 모양으로 편다. 예전 백업은 그대로 둔다.
+function backupFlatten(p){
+  if(!p || !p.tabs) return p;
+  const t = p.tabs;
+  return Object.assign({}, t.fte, t.ctms, { closedManual: t.closed && t.closed.closedManual, backupVersion: p.version });
 }
 
 function triggerImport(){
@@ -517,7 +569,7 @@ function handleImportFile(input){
   reader.onload = () => {
     let parsed;
     try{
-      parsed = JSON.parse(reader.result);
+      parsed = backupFlatten(JSON.parse(reader.result));
     }catch(e){
       showModal(
         '<div style="font-weight:800;font-size:14px;margin-bottom:8px;color:var(--danger);">불러오기 실패</div>' +
@@ -546,7 +598,8 @@ function handleImportFile(input){
     showModal(
       '<div style="font-weight:800;font-size:14px;margin-bottom:8px;">백업 불러오기</div>' +
       '<div style="font-size:13px;color:#475569;margin-bottom:8px;">이 백업 파일을 불러오면 현재 화면의 데이터를 덮어씁니다.</div>' +
-      '<div style="font-size:12px;color:#94A3B8;margin-bottom:10px;">과제유형 '+counts.taskTypes+'개 · 팀원 '+counts.members+'명 · 품목 '+counts.products+'개 · 배정 '+counts.assignments+'건 · 공동배정 '+counts.coAssignGroups+'건'+(counts.ctms === null ? ' · CTMS 정보 없음(현재 기록 유지)' : ' · CTMS '+counts.ctms+'건')+'</div>' +
+      '<div style="font-size:12px;color:#94A3B8;margin-bottom:10px;">과제유형 '+counts.taskTypes+'개 · 팀원 '+counts.members+'명 · 품목 '+counts.products+'개 · 배정 '+counts.assignments+'건 · 공동배정 '+counts.coAssignGroups+'건'+(counts.ctms === null ? ' · CTMS 정보 없음(현재 기록 유지)' : ' · CTMS '+counts.ctms+'건')+(Array.isArray(parsed.closedManual) ? ' · 종료·중단과제(직접 추가) '+parsed.closedManual.length+'건' : '')+'</div>' +
+      (parsed.backupVersion ? '<div style="font-size:12px;color:#475569;background:#EEF2F6;border-radius:8px;padding:8px 10px;margin-bottom:10px;line-height:1.5;">FTE 관리·CTMS·종료과제만 되돌려요. 재택·주간보고·교육·KOL·IIT 관리는 파일에 들어 있지만, 지금 기록을 그대로 두고 바꾸지 않아요.</div>' : '') +
       (isRegressive ?
         '<div style="font-size:12px;color:var(--danger);background:#FEF6F6;border:1px solid #F3B8B8;border-radius:8px;padding:8px 10px;margin-bottom:14px;line-height:1.5;">' +
           '⚠ 이 백업은 현재 화면(배정 '+state.assignments.length+'건 · 공동배정 '+currentCoAssignGroups+'건)보다 정보가 적어요. 오래된 백업이라면 최신 데이터가 사라질 수 있어요.' +
@@ -597,6 +650,7 @@ const EXPORT_SECTIONS = [
   { key: "weekly", label: "주간보고" },
   { key: "training", label: "교육" },
   { key: "iit", label: "IIT 관리" },
+  { key: "closed", label: "종료과제" },
 ];
 function exportSections(){ return EXPORT_SECTIONS.filter(s => !s.writerOnly || canWrite()); }
 
@@ -646,6 +700,7 @@ async function exportExcel(keys){
   if(keys.includes("ctms")) ctmsExportSheets(wb);
   await worklogExportSheets(wb, keys); // worklog.js — 재택·주간보고·교육 (Supabase에서 불러옴)
   if(keys.includes("iit")) await iitExportSheets(wb); // iit.js
+  if(keys.includes("closed")) clExportSheets(wb); // closed.js
   const all = exportSections().every(s => keys.includes(s.key));
   const label = all ? "전체" : EXPORT_SECTIONS.filter(s => keys.includes(s.key)).map(s => s.label.replace(/\s/g, "")).join("_");
   const xlsxData = XLSX.write(wb, { bookType: "xlsx", type: "array" });

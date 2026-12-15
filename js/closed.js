@@ -320,3 +320,17 @@ function clManualDelete(id){
   closeModal(); showUndoToast(word + "과제를 삭제했어요");
   scheduleSave(); renderTabContent();
 }
+
+/* ---- 헤더 '엑셀 내보내기' — 화면의 필터와 상관없이 전체를 종료·중단 시트로 나눠 담는다 ---- */
+function clExportSheets(wb){
+  const lineName = {}; CL_LINES.forEach(([id, label]) => { lineName[id] = label; });
+  const sorted = clAllItems().sort((a, b) => (b.closedDate || "").localeCompare(a.closedDate || "") || a.name.localeCompare(b.name, "ko"));
+  [["종료", false], ["중단", true]].forEach(([word, halted]) => {
+    const rows = sorted.filter(i => i.halted === halted).map(i => Object.assign(
+      { [word + "일"]: i.closedDate || "", "과제 구분": i.kindDetail, "품목": lineName[i.line] || "기타", "과제명": i.name, "과제 번호": i.protocolNo || "", "CRO": i.cro || "",
+        "시작월": i.start || "", "종료월": i.end || "", "총비용(천원)": Number(i.cost) || "" },
+      halted ? {} : { "IP 제공": i.kindDetail === "IIT" ? (i.ip ? "Y" : "N") : "" },
+      { "Publication": i.pub ? "Y" : "N", "게재월": i.pub || "", "논문 정보": i.pubNote || "", "메모": i.note || "", "등록 방식": i.src === "m" ? "직접 추가" : "CTMS에서 이동" }));
+    appendSheetOrEmpty(wb, rows, word + "과제"); // app.js
+  });
+}
