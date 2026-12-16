@@ -524,6 +524,14 @@ async function backupPayload(){
     tabs, activityLog: state.activityLog || [],
   };
 }
+async function saveBackupFile(payload, name){
+  const saved = await saveFileToViewer(name, JSON.stringify(payload, null, 2), "application/json");
+  if(!saved) return false;
+  state.lastBackupMeta = { ts: new Date().toISOString() };
+  try{ await window.storage.set(LAST_BACKUP_KEY, JSON.stringify(state.lastBackupMeta), false); }catch(e){ /* best effort */ }
+  renderHeader();
+  return true;
+}
 let backupBusy = false;
 async function downloadBackup(){
   if(backupBusy) return;
@@ -535,11 +543,7 @@ async function downloadBackup(){
     showToast("백업을 만들지 못했어요: " + (e && e.message ? e.message : e), { error: true });
     return;
   }finally{ backupBusy = false; }
-  const saved = await saveFileToViewer("업무관리_백업_" + todayYmd() + ".json", JSON.stringify(payload, null, 2), "application/json");
-  if(!saved) return;
-  state.lastBackupMeta = { ts: new Date().toISOString() };
-  try{ await window.storage.set(LAST_BACKUP_KEY, JSON.stringify(state.lastBackupMeta), false); }catch(e){ /* best effort */ }
-  renderHeader();
+  if(!await saveBackupFile(payload, "업무관리_백업_" + todayYmd() + ".json")) return;
   const scope = payload.tabs.wfh.scope;
   showModal(
     '<div style="font-weight:800;font-size:14px;margin-bottom:8px;">백업을 내려받았어요</div>' +
@@ -549,11 +553,81 @@ async function downloadBackup(){
     '<button class="primary-btn" onclick="closeModal()">확인</button>'
   );
 }
-// version 2 백업(탭별 묶음)을 불러오기에서 쓰던 모양으로 편다. 예전 백업은 그대로 둔다.
-function backupFlatten(p){
-  if(!p || !p.tabs) return p;
-  const t = p.tabs;
-  return Object.assign({}, t.fte, t.ctms, { closedManual: t.closed && t.closed.closedManual, backupVersion: p.version });
+/* ---- 백업 파일(version 2) 복원 — 관리자 전용. 실제 처리는 DB 함수 backup_restore가 한 번에 한다
+   (supabase/migrations/20261216000000_backup_restore.sql). 오류가 나면 전부 취소된다. ---- */
+const RESTORE_TABS = [ // [키, 이름, 백업에서 건수 세기]
+  ["app", "FTE 관리 · CTMS · 종료과제", t => t.fte.assignments.length],
+  ["wfh", "재택", t => t.wfh.days.length],
+  ["weekly", "주간보고", t => t.weekly.reports.length],
+  ["training", "교육 · 전달교육", t => t.training.trainings.length + t.training.txSessions.length],
+  ["kol", "KOL", t => t.kol.kols.length],
+  ["iit", "IIT 관리", t => t.iit.projects.length],
+];
+let restoreFile = null;
+async function restoreOpen(p){
+  if(!isSysAdmin()){ showToast("백업 복원은 관리자만 할 수 있어요", { error: true }); return; }
+  let now, rows;
+  try{
+    RESTORE_TABS.forEach(([, , n]) => { if(!Number.isInteger(n(p.tabs))) throw new Error("파일 내용이 올바르지 않아요"); });
+    showToast("현재 기록과 비교하는 중이에요…");
+    now = await backupPayload();
+  }catch(e){ showToast("백업 파일을 확인하지 못했어요: " + e.message, { error: true }); return; }
+  restoreFile = p;
+  const wfhOk = p.tabs.wfh.scope === "all"; // 본인 재택만 담긴 파일로 덮으면 다른 사람 기록이 지워진다
+  rows = RESTORE_TABS.map(([k, label, n]) => {
+    const off = k === "wfh" && !wfhOk;
+    return '<label style="display:flex;align-items:center;gap:8px;padding:8px 2px;font-size:13px;border-bottom:1px solid #F1F5F9;' + (off ? 'color:#94A3B8;' : 'cursor:pointer;') + '">' +
+      '<input type="checkbox" id="rs-' + k + '"' + (off ? ' disabled' : ' checked') + '/> <span style="flex:1;">' + label + '</span>' +
+      '<span style="font-size:12px;">' + (off ? '팀 전체 기록이 아니라 제외' : '현재 ' + n(now.tabs) + '건 → 백업 <b>' + n(p.tabs) + '건</b>') + '</span></label>';
+  }).join("");
+  const at = new Date(p.exportedAt);
+  showModal(
+    '<div style="font-weight:800;font-size:14px;margin-bottom:4px;">백업 파일로 복원</div>' +
+    '<div style="font-size:12.5px;color:#475569;margin-bottom:8px;">백업한 때: <b>' + (isNaN(at) ? "알 수 없음" : esc(at.toLocaleString("ko-KR"))) + '</b></div>' + rows +
+    '<div style="font-size:12px;color:var(--danger);background:#FEF6F6;border:1px solid #F3B8B8;border-radius:8px;padding:8px 10px;margin:12px 0;line-height:1.6;">' +
+      '⚠ 고른 탭이 백업한 때의 모습으로 돌아가요. <b>그 뒤에 추가하거나 고친 내용은 사라져요.</b><br/>복원 직전에 현재 상태를 백업 파일로 한 번 더 내려받아요. 다른 팀원이 입력하지 않는 시간에 해 주세요.</div>' +
+    '<div style="font-size:11.5px;color:#64748B;margin-bottom:12px;">회원 계정과 비밀번호는 바뀌지 않아요.</div>' +
+    '<div style="display:flex;gap:8px;">' +
+      '<button class="add-btn" id="rs-cancel" style="flex:1;justify-content:center;background:#fff;color:#475569;border:1px solid var(--border);" onclick="closeModal()">취소</button>' +
+      '<button class="add-btn" id="rs-go" style="flex:1;justify-content:center;background:var(--danger);" onclick="restoreRun()">복원</button>' +
+    '</div>'
+  );
+}
+async function restoreRun(){
+  const p = restoreFile, on = {};
+  if(!p || !isSysAdmin()) return;
+  RESTORE_TABS.forEach(([k]) => { on[k] = document.getElementById("rs-" + k).checked; });
+  if(!Object.values(on).some(Boolean)){ showToast("복원할 탭을 하나 이상 골라 주세요", { error: true }); return; }
+  const go = document.getElementById("rs-go"), cancel = document.getElementById("rs-cancel");
+  go.disabled = cancel.disabled = true; go.textContent = "복원하는 중…";
+  try{
+    if(saveTimer) await saveNow(); // 저장 대기 중인 변경도 직전 백업·스냅샷에 남긴다
+    await saveBackupFile(await backupPayload(), "업무관리_복원직전_" + todayYmd() + ".json");
+    const t = p.tabs, data = {};
+    if(on.app) data.app = Object.assign({}, t.fte, t.ctms, { closedManual: t.closed.closedManual,
+      activityLog: [{ ts: new Date().toISOString(), msg: "백업 파일로 복원했어요 (" + String(p.exportedAt).slice(0, 10) + " 백업)" }].concat(state.activityLog || []).slice(0, 50) });
+    if(on.wfh){
+      // 백업에는 알아보기 쉽게 이름을 채워 두었지만, DB에서는 탈퇴한 회원의 기록에만 이름을 남긴다
+      const live = {};
+      (await sbFetchAll(() => sb.from("profiles").select("id").order("id"))).forEach(x => { live[x.id] = true; });
+      data.wfh_days = t.wfh.days.map(d => live[d.user_id] ? Object.assign({}, d, { user_name: "" }) : d);
+    }
+    if(on.weekly) data.weekly_reports = t.weekly.reports;
+    if(on.training){ data.trainings = t.training.trainings; data.tx_sessions = t.training.txSessions; }
+    if(on.kol){ data.kol_categories = t.kol.categories; data.kols = t.kol.kols; }
+    if(on.iit) data.iit_projects = t.iit.projects;
+    const { error } = await sb.rpc("backup_restore", { p: data, p_exported_at: String(p.exportedAt || "") });
+    if(error) throw new Error(error.code === "PGRST202" ? "Supabase에 복원 기능이 아직 설치되지 않았어요" : error.message);
+  }catch(e){
+    go.disabled = cancel.disabled = false; go.textContent = "복원";
+    showToast("복원하지 못했어요. 기록은 바뀌지 않았어요: " + e.message, { error: true });
+    return;
+  }
+  state.dirty = false; // 화면의 옛 데이터가 새로고침 전에 다시 저장되지 않게
+  restoreFile = null;
+  go.textContent = "복원했어요";
+  showToast("복원했어요. 화면을 새로 불러올게요");
+  setTimeout(() => location.reload(), 900);
 }
 
 function triggerImport(){
@@ -569,7 +643,7 @@ function handleImportFile(input){
   reader.onload = () => {
     let parsed;
     try{
-      parsed = backupFlatten(JSON.parse(reader.result));
+      parsed = JSON.parse(reader.result);
     }catch(e){
       showModal(
         '<div style="font-weight:800;font-size:14px;margin-bottom:8px;color:var(--danger);">불러오기 실패</div>' +
@@ -579,6 +653,7 @@ function handleImportFile(input){
       input.value = "";
       return;
     }
+    if(parsed && parsed.tabs){ input.value = ""; restoreOpen(parsed); return; } // 전체 백업(version 2)
     const groupCount = (list) => {
       const groups = {};
       (list || []).forEach(a => { if(a.groupId) groups[a.groupId] = (groups[a.groupId]||0)+1; });
@@ -599,7 +674,6 @@ function handleImportFile(input){
       '<div style="font-weight:800;font-size:14px;margin-bottom:8px;">백업 불러오기</div>' +
       '<div style="font-size:13px;color:#475569;margin-bottom:8px;">이 백업 파일을 불러오면 현재 화면의 데이터를 덮어씁니다.</div>' +
       '<div style="font-size:12px;color:#94A3B8;margin-bottom:10px;">과제유형 '+counts.taskTypes+'개 · 팀원 '+counts.members+'명 · 품목 '+counts.products+'개 · 배정 '+counts.assignments+'건 · 공동배정 '+counts.coAssignGroups+'건'+(counts.ctms === null ? ' · CTMS 정보 없음(현재 기록 유지)' : ' · CTMS '+counts.ctms+'건')+(Array.isArray(parsed.closedManual) ? ' · 종료·중단과제(직접 추가) '+parsed.closedManual.length+'건' : '')+'</div>' +
-      (parsed.backupVersion ? '<div style="font-size:12px;color:#475569;background:#EEF2F6;border-radius:8px;padding:8px 10px;margin-bottom:10px;line-height:1.5;">FTE 관리·CTMS·종료과제만 되돌려요. 재택·주간보고·교육·KOL·IIT 관리는 파일에 들어 있지만, 지금 기록을 그대로 두고 바꾸지 않아요.</div>' : '') +
       (isRegressive ?
         '<div style="font-size:12px;color:var(--danger);background:#FEF6F6;border:1px solid #F3B8B8;border-radius:8px;padding:8px 10px;margin-bottom:14px;line-height:1.5;">' +
           '⚠ 이 백업은 현재 화면(배정 '+state.assignments.length+'건 · 공동배정 '+currentCoAssignGroups+'건)보다 정보가 적어요. 오래된 백업이라면 최신 데이터가 사라질 수 있어요.' +
